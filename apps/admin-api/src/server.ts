@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hashPassword, verifyPassword } from '../../../packages/platform-core/src/index.ts';
+import { buildTotpUri, generateTotpSecret, verifyTotpCode } from '../../../packages/platform-core/src/totp.ts';
 import { generateCompanyCode } from '../../../packages/shared-types/src/index.ts';
 import {
   calculateSaasQuote,
@@ -134,6 +135,13 @@ export function createAdminApiServer(db: ErpDatabase = createSeededDatabase()) {
           sendJson(res, 401, { error: 'INVALID_ADMIN_CREDENTIALS' });
           return;
         }
+        if (admin.mfaEnabled && admin.mfaSecret) {
+          const totp = String(body['totpCode'] ?? '');
+          if (!verifyTotpCode(admin.mfaSecret, totp)) {
+            sendJson(res, 401, { error: 'MFA_CODE_REQUIRED_OR_INVALID' });
+            return;
+          }
+        }
         const sess = db.adminSessions.create({
           userId: admin.id,
           tenantId: 'PLATFORM',
@@ -161,6 +169,28 @@ export function createAdminApiServer(db: ErpDatabase = createSeededDatabase()) {
       const adminSess = rawToken ? db.adminSessions.authenticate(rawToken) : null;
       if (!adminSess) {
         sendJson(res, 401, { error: 'ADMIN_UNAUTHORIZED' });
+        return;
+      }
+
+      // Real RFC 6238 TOTP MFA Enrollment & Enable for Super Admin
+      if (req.method === 'POST' && path === '/admin/mfa/enroll') {
+        const admin = db.platformAdmins.find((a) => a.id === adminSess.userId);
+        if (!admin) { sendJson(res, 404, { error: 'ADMIN_NOT_FOUND' }); return; }
+        const secret = generateTotpSecret();
+        admin.mfaSecret = secret;
+        admin.mfaEnabled = false;
+        sendJson(res, 200, { secret, otpauthUri: buildTotpUri(secret, admin.email) });
+        return;
+      }
+      if (req.method === 'POST' && path === '/admin/mfa/enable') {
+        const admin = db.platformAdmins.find((a) => a.id === adminSess.userId);
+        const body = await readJson(req);
+        if (!admin || !admin.mfaSecret || !verifyTotpCode(admin.mfaSecret, String(body['totpCode'] ?? ''))) {
+          sendJson(res, 400, { error: 'INVALID_TOTP_CODE' });
+          return;
+        }
+        admin.mfaEnabled = true;
+        sendJson(res, 200, { mfaEnabled: true });
         return;
       }
 

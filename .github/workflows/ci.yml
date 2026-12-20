@@ -41,3 +41,4 @@ jobs:
           psql -h 127.0.0.1 -U erp_owner -d erp_ci -v ON_ERROR_STOP=1 -f db/migrations/002_flow_qr_ledgers_and_audit.sql
           psql -h 127.0.0.1 -U erp_owner -d erp_ci -v ON_ERROR_STOP=1 -f db/seed/001_uom_seed.sql
           psql -h 127.0.0.1 -U erp_owner -d erp_ci -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM uom_master;"
+          psql -h 127.0.0.1 -U erp_owner -d erp_ci -v ON_ERROR_STOP=1 -f db/tests/rls_isolation_test.sql

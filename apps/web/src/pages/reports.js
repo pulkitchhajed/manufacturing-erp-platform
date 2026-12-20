@@ -22,7 +22,8 @@ export async function renderReports(pane) {
       </div>
     </div>
     <div class="pn g"><h3>Custom Saved Reports (Guarded by Flow Designer)</h3>
-      <div class="row"><input id="rp-name" placeholder="Report name"/><input id="rp-fields" placeholder="Required fields (e.g., machine_id, scrap_kg)"/><button class="btn p" id="rp-save">Save Guarded Report</button></div>
+      <div class="row"><input id="rp-name" placeholder="Report name"/><input id="rp-fields" placeholder="Required fields (e.g., machine_id, scrap_kg)"/><button class="btn p" id="rp-save">Save Guarded Report</button><button class="btn" id="rp-run">Run &amp; Export CSV</button></div>
+      <div id="rp-csv-out"></div>
       <div id="rp-tbl"></div>
     </div>`;
 
@@ -39,6 +40,12 @@ export async function renderReports(pane) {
       const r = await api('/api/import/commit', { method: 'POST', body: { payload: pane.querySelector('#imp-raw').value } });
       toast(`Imported ${r.committedCount} record(s)!`); await reloadBootstrap();
     } catch (e) { toast(e.message, true); }
+  };
+  pane.querySelector('#rp-run').onclick = async () => {
+    const r = await api('/api/reports/run');
+    const blob = new Blob([r.csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    pane.querySelector('#rp-csv-out').innerHTML = `<div class="between sm"><span>${r.rowCount} row(s) generated.</span><a class="btn sm p" href="${url}" download="erp-report.csv">Download CSV</a></div>`;
   };
   pane.querySelector('#rp-save').onclick = async () => {
     const req = pane.querySelector('#rp-fields').value.split(',').map((s) => s.trim()).filter(Boolean);

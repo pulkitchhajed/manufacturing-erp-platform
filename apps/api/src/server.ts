@@ -6,6 +6,7 @@ import { checkPermission, stripHiddenFields, type SessionRecord } from '../../..
 import type { RbacAction } from '../../../packages/shared-types/src/index.ts';
 import { createSeededDatabase, type ErpDatabase } from './db.ts';
 import { ErpError, ErpService } from './erp-service.ts';
+import { saveLocalSnapshot } from './persistence.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = join(__dirname, '..', '..', 'web');
@@ -377,7 +378,18 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
         return;
       }
       if (req.method === 'POST' && path === '/api/stock/transfer') {
+        requirePerm('STOCK', 'CREATE');
         reply(200, svc.transferStockWithQr(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/stock/count') {
+        requirePerm('STOCK', 'CREATE');
+        reply(200, svc.submitBlindStockCount(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/reports/run') {
+        requirePerm('REPORTS', 'VIEW');
+        reply(200, svc.runSavedReport(session, url.searchParams.get('reportId') ?? undefined));
         return;
       }
       if (req.method === 'GET' && path.startsWith('/api/trace/')) {
@@ -667,11 +679,17 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
 // Run standalone if invoked directly
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const port = Number(process.env['PORT'] ?? 4000);
-  const { server } = createTenantApiServer();
+  const { server, db } = createTenantApiServer();
   server.listen(port, () => {
     console.log(JSON.stringify({ level: 'info', service: 'tenant-api', port, env: process.env['NODE_ENV'] ?? 'development' }));
   });
   for (const sig of ['SIGTERM', 'SIGINT'] as const) {
-    process.on(sig, () => server.close(() => process.exit(0)));
+    process.on(sig, () => {
+      const stateFile = process.env['ERP_STATE_FILE'];
+      if (stateFile) {
+        try { saveLocalSnapshot(db, stateFile); } catch { /* ignore on exit */ }
+      }
+      server.close(() => process.exit(0));
+    });
   }
 }

@@ -19,8 +19,35 @@ export async function renderTeam(pane) {
       { key: 'scopeType', label: 'Scope', render: (r) => `<span class="tg">${esc(r.scopeType)}</span>` },
       { key: 'hiddenFields', label: 'Masked Fields', render: (r) => (r.hiddenFields || []).join(', ') || 'None' },
       { key: 'status', label: 'Status', render: (r) => `<span class="tg ${r.status === 'ACTIVE' ? 'ok' : 'er'}">${esc(r.status)}</span>` },
-      { key: 'id', label: 'Actions', render: (r) => r.scopeType !== 'TENANT_OWNER' && r.status === 'ACTIVE' ? `<button class="btn sm d" data-dis="${r.id}">Disable</button>` : '—' },
+      { key: 'id', label: 'Actions', render: (r) => r.scopeType !== 'TENANT_OWNER' && r.status === 'ACTIVE' ? `<div class="row"><button class="btn sm" data-edit="${r.id}">RBAC</button><button class="btn sm d" data-dis="${r.id}">Disable</button></div>` : '—' },
     ],
+  });
+  pane.querySelectorAll('[data-edit]').forEach((b) => {
+    b.onclick = () => {
+      const target = users.find((u) => u.id === b.dataset.edit);
+      if (!target) return;
+      const mods = ['PO', 'GRN', 'QC', 'BILL', 'STOCK', 'PRODUCTION', 'JOB_WORK', 'INVOICE', 'ACCOUNTS', 'REPORTS', 'FLOW', 'USERS', 'COMPANY', 'AUDIT'];
+      const acts = ['VIEW', 'CREATE', 'EDIT', 'APPROVE', 'AMEND', 'EXPORT', 'QR_OVERRIDE'];
+      openModal(`RBAC Matrix — ${target.fullName}`, `
+        <div style="overflow-x:auto"><table><thead><tr><th>Module</th>${acts.map((a) => `<th>${a}</th>`).join('')}</tr></thead>
+        <tbody>${mods.map((m) => `<tr><td><b>${m}</b></td>${acts.map((a) => `<td><input type="checkbox" data-m="${m}" data-a="${a}" ${(target.actions?.[m] || target.actions?.['*'] || []).includes(a) ? 'checked' : ''}/></td>`).join('')}</tr>`).join('')}</tbody></table></div>
+        <div><label>Server-Masked Hidden Fields (comma sep)</label><input id="ed-hid" value="${esc((target.hiddenFields || []).join(', '))}"/></div>
+        <button class="btn p" id="ed-save">Save RBAC Matrix</button>`, (m) => {
+        m.querySelector('#ed-save').onclick = async () => {
+          const actions = {};
+          m.querySelectorAll('input[data-m]:checked').forEach((chk) => {
+            const mod = chk.dataset.m;
+            actions[mod] = actions[mod] || [];
+            actions[mod].push(chk.dataset.a);
+          });
+          await api(`/api/users/${target.id}`, {
+            method: 'PUT',
+            body: { actions, hiddenFields: m.querySelector('#ed-hid').value.split(',').map((s) => s.trim()).filter(Boolean) },
+          });
+          toast('RBAC matrix saved!'); closeModal(); renderTeam(pane);
+        };
+      });
+    };
   });
   pane.querySelectorAll('[data-dis]').forEach((b) => {
     b.onclick = async () => {

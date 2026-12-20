@@ -32,8 +32,28 @@ export async function renderMoney(pane) {
     <div class="pn"><h3>Multi-Entity Consolidation</h3>
       <p class="sm mu">Gross Sales: <b>${fmtInr(cons.grossSales)}</b> · Eliminated: <b>${fmtInr(cons.eliminatedInterCompanyInr)}</b> · Net Sales: <b>${fmtInr(cons.consolidatedNetSales)}</b></p>
     </div>
+    <div class="pn g"><h3>Party Ledger (Running Balance)</h3>
+      <div class="row">
+        <select id="lg-party" style="max-width:300px">${state.data.parties.map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.partyType)})</option>`).join('')}</select>
+        <button class="btn p" id="lg-go">Load Ledger</button>
+      </div>
+      <div id="lg-out"></div>
+    </div>
     <div class="pn"><h3>Trial Balance (Dr ${fmtInr(s.checks.totalDr)} = Cr ${fmtInr(s.checks.totalCr)})</h3><div id="tb-tbl"></div></div>`;
 
+  pane.querySelector('#lg-go').onclick = async () => {
+    const pid = pane.querySelector('#lg-party').value;
+    const led = await api(`/api/ledger/party/${encodeURIComponent(pid)}`);
+    renderDataTable('lg-out', {
+      rows: led.rows, emptyText: 'No ledger entries for this party yet.',
+      columns: [
+        { key: 'date', label: 'Date' }, { key: 'entryNumber', label: 'Voucher' }, { key: 'narration', label: 'Narration' },
+        { key: 'debit', label: 'Debit', align: 'r', render: (r) => r.debit ? fmtInr(r.debit) : '' },
+        { key: 'credit', label: 'Credit', align: 'r', render: (r) => r.credit ? fmtInr(r.credit) : '' },
+        { key: 'balance', label: 'Running Bal', align: 'r', render: (r) => fmtInr(r.balance) },
+      ],
+    });
+  };
   pane.querySelector('#v-btn').onclick = async () => {
     try {
       const amt = +pane.querySelector('#v-amt').value;

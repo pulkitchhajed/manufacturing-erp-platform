@@ -12,6 +12,7 @@ export function renderStock(pane) {
       <div><h1>Stock, Bin Transfers &amp; Batch Genealogy</h1><p class="mu">QR-verified transfers · Backward/forward batch traceability · Remnant split labels</p></div>
       <div class="row">
         <a class="btn" target="_blank" href="/api/labels/a4-grid?cols=3">A4 QR Grid</a>
+        <button class="btn" id="st-count">Blind Stock Count (QR)</button>
         <button class="btn p" id="st-xfer">Transfer Stock (QR Gate)</button>
       </div>
     </div>
@@ -27,6 +28,21 @@ export function renderStock(pane) {
     </div>
     <div class="pn"><h3>Stock Balances &amp; Active QR Labels</h3><div id="st-table"></div></div>`;
 
+  pane.querySelector('#st-count').onclick = () => {
+    openQrScanModal({
+      title: 'Blind Physical Stock Count (QR + Typed Qty)',
+      defaultQr: state.lastGrn?.label?.qrPayload || '',
+      defaultQty: '',
+      onConfirm: async (proof) => {
+        const res = await api('/api/stock/count', {
+          method: 'POST',
+          body: { itemId: pane.querySelector('#tr-item').value, batchCode: pane.querySelector('#tr-code').value, ...proof },
+        });
+        toast(`Counted ${res.countedQty} vs System ${res.systemQty} (Variance: ${res.varianceQty})`);
+        await reloadBootstrap(); renderStock(pane);
+      },
+    });
+  };
   pane.querySelector('#st-xfer').onclick = () => {
     openQrScanModal({
       title: 'Stock Transfer (Scan QR + Typed Qty)',

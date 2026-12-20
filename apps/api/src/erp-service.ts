@@ -1592,4 +1592,53 @@ export class ErpService {
     }
     return { committedCount: created.length, created };
   }
+
+  /** Blind physical stock count (QR + typed qty variance reconciliation). */
+  submitBlindStockCount(ctx: SessionRecord, input: {
+    itemId: string;
+    batchCode: string;
+    scannedPayload?: string;
+    typedQty?: number;
+    isOverride?: boolean;
+    overrideReason?: string;
+    overridePhotoRef?: string;
+  }) {
+    const gate = this.requireQrGate(ctx, {
+      expectedItemId: input.itemId,
+      scannedPayload: input.scannedPayload,
+      typedQty: input.typedQty,
+      isOverride: input.isOverride,
+      overrideReason: input.overrideReason,
+      overridePhotoRef: input.overridePhotoRef,
+    });
+    const locId = gate.label?.locationId ?? this.db.findLocation(ctx.activeCompanyId, 'RAW_STORE')!.id;
+    const bal = this.db.stockBalances.find(
+      (b) => b.companyId === ctx.activeCompanyId && b.locationId === locId && b.itemId === input.itemId && b.batchCode === input.batchCode,
+    );
+    const systemQty = bal?.onHandQty ?? 0;
+    const varianceQty = roundMoney(gate.qty - systemQty, 4);
+    this.db.audit.append({
+      tenantId: ctx.tenantId, companyId: ctx.activeCompanyId, actorType: 'TENANT_USER', actorId: ctx.userId,
+      action: 'BLIND_STOCK_COUNT', entityType: 'STOCK_BALANCE', entityId: `${input.itemId}:${input.batchCode}`,
+      oldValues: { systemQty }, newValues: { countedQty: gate.qty, varianceQty },
+    });
+    return { itemId: input.itemId, batchCode: input.batchCode, systemQty, countedQty: gate.qty, varianceQty, scanProof: gate.proof };
+  }
+
+  /** Dynamic Report Builder runner + CSV exporter. */
+  runSavedReport(ctx: SessionRecord, reportId?: string) {
+    const rpt = reportId ? this.db.savedReports.find((r) => r.id === reportId && r.companyId === ctx.activeCompanyId) : undefined;
+    const docs = this.db.documents.filter((d) => d.companyId === ctx.activeCompanyId);
+    const rows = docs.map((d) => ({
+      docType: d.docType,
+      docNumber: d.docNumber,
+      docDate: d.docDate,
+      status: d.status,
+      taxableTotal: d.taxableTotal,
+      grandTotal: d.grandTotal,
+    }));
+    const header = 'docType,docNumber,docDate,status,taxableTotal,grandTotal';
+    const csv = [header, ...rows.map((r) => `${r.docType},${r.docNumber},${r.docDate},${r.status},${r.taxableTotal},${r.grandTotal}`)].join('\n');
+    return { reportName: rpt?.reportName ?? 'All Documents Summary', rowCount: rows.length, rows, csv };
+  }
 }

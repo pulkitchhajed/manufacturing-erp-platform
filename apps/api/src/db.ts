@@ -107,6 +107,7 @@ export interface PlatformAdminEntity {
   fullName: string;
   passwordHash: string;
   mfaEnabled: boolean;
+  mfaSecret?: string;
   isActive: boolean;
   createdAt: string;
 }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
+import { generateTotpCode } from '../packages/platform-core/src/totp.ts';
 import { createSeededDatabase } from '../apps/api/src/db.ts';
 import { createTenantApiServer } from '../apps/api/src/server.ts';
 import { createAdminApiServer } from '../apps/admin-api/src/server.ts';
@@ -446,6 +447,39 @@ test('Full E2E: Auth, Field Masking, PO->GRN->QR->QC->Bill->JobWork->Invoice->Au
     const xssHtml = await reqJson(`${env.tUrl}/api/invoices/${inv.data.invoice.id}/pdf-preview`, { token: ownerToken });
     assert.equal(xssHtml.data.includes('<script>alert(1)</script>'), false);
     assert.ok(xssHtml.data.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+
+    // 16. Blind Stock Count (QR), Report CSV Export, Party Ledger & Super Admin TOTP MFA
+    const blind = await reqJson(`${env.tUrl}/api/stock/count`, {
+      method: 'POST', token: ownerToken,
+      body: { itemId: steel.id, batchCode: 'B-2611-04', scannedPayload: steelQr, typedQty: 95 },
+    });
+    assert.equal(blind.status, 200);
+    assert.equal(blind.data.countedQty, 95);
+
+    const rptRun = await reqJson(`${env.tUrl}/api/reports/run`, { token: ownerToken });
+    assert.equal(rptRun.status, 200);
+    assert.ok(rptRun.data.csv.startsWith('docType,docNumber'));
+
+    const ledger = await reqJson(`${env.tUrl}/api/ledger/party/${customer.id}`, { token: ownerToken });
+    assert.equal(ledger.status, 200);
+    assert.ok(ledger.data.rows.length >= 2);
+
+    const enroll = await reqJson(`${env.aUrl}/admin/mfa/enroll`, { method: 'POST', token: adminToken });
+    assert.equal(enroll.status, 200);
+    const totpCode = generateTotpCode(enroll.data.secret);
+    const enable = await reqJson(`${env.aUrl}/admin/mfa/enable`, {
+      method: 'POST', token: adminToken, body: { totpCode },
+    });
+    assert.equal(enable.data.mfaEnabled, true);
+
+    const mfaMissing = await reqJson(`${env.aUrl}/admin/auth/login`, {
+      method: 'POST', body: { email: 'admin@erphq.in', password: 'SuperAdmin@2026' },
+    });
+    assert.equal(mfaMissing.status, 401);
+    const mfaOk = await reqJson(`${env.aUrl}/admin/auth/login`, {
+      method: 'POST', body: { email: 'admin@erphq.in', password: 'SuperAdmin@2026', totpCode: generateTotpCode(enroll.data.secret) },
+    });
+    assert.equal(mfaOk.status, 200);
   } finally {
     await env.close();
   }

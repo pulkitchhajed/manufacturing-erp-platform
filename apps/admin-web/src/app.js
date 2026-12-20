@@ -25,12 +25,13 @@ function renderLogin() {
         <p style="font-size:12.5px;color:#5a6070">Strictly isolated from Tenant ERP · Zero access to customer rows without Tenant Owner consent.</p>
         <div><label>Admin Email</label><input id="ad-email" value="admin@erphq.in"/></div>
         <div><label>Password</label><input id="ad-pass" type="password" value="SuperAdmin@2026"/></div>
+        <div><label>TOTP Code (if MFA enabled)</label><input id="ad-totp" placeholder="6-digit authenticator code" maxlength="6"/></div>
         <button class="btn" id="ad-go">Sign in</button>
       </div>
     </div>`;
   document.getElementById('ad-go').onclick = async () => {
     try {
-      const res = await aapi('/admin/auth/login', { method: 'POST', body: { email: document.getElementById('ad-email').value, password: document.getElementById('ad-pass').value } });
+      const res = await aapi('/admin/auth/login', { method: 'POST', body: { email: document.getElementById('ad-email').value, password: document.getElementById('ad-pass').value, totpCode: document.getElementById('ad-totp').value.trim() } });
       TOKEN = res.token; localStorage.setItem('erp_admin_tok', TOKEN);
       await renderConsole();
     } catch (e) { toast(e.message, true); }
