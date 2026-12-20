@@ -23,8 +23,8 @@ function renderLogin() {
       <div class="card g" style="width:100%;max-width:410px">
         <h2>Super Admin Control Plane</h2>
         <p style="font-size:12.5px;color:#5a6070">Strictly isolated from Tenant ERP · Zero access to customer rows without Tenant Owner consent.</p>
-        <div><label>Admin Email</label><input id="ad-email" value="admin@erphq.in"/></div>
-        <div><label>Password</label><input id="ad-pass" type="password" value="SuperAdmin@2026"/></div>
+        <div><label>Admin Email</label><input id="ad-email" placeholder="admin@erphq.in"/></div>
+        <div><label>Password</label><input id="ad-pass" type="password" placeholder="Enter admin password"/></div>
         <div><label>TOTP Code (if MFA enabled)</label><input id="ad-totp" placeholder="6-digit authenticator code" maxlength="6"/></div>
         <button class="btn" id="ad-go">Sign in</button>
       </div>

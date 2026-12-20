@@ -5,6 +5,10 @@ import { openQrScanModal } from '../components/qr-modal.js';
 export function renderBuying(pane) {
   const items = state.data.items;
   const sups = state.data.parties.filter((p) => p.partyType === 'SUPPLIER' || p.partyType === 'BOTH');
+  if (items.length === 0 || sups.length === 0) {
+    pane.innerHTML = `<div class="hd"><div><h1>Buying &amp; Mandatory QR Gate</h1></div></div><div class="pn empty">Add at least one <b>Item</b> and one <b>SUPPLIER</b> party under <b>Masters &amp; UoM</b> first.</div>`;
+    return;
+  }
   const pos = state.data.documents.filter((d) => ['PURCHASE_ORDER', 'GRN', 'PURCHASE_BILL'].includes(d.docType));
 
   pane.innerHTML = `

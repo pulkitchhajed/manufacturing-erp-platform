@@ -4,7 +4,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkPermission, stripHiddenFields, type SessionRecord } from '../../../packages/platform-core/src/index.ts';
 import type { RbacAction } from '../../../packages/shared-types/src/index.ts';
-import { createSeededDatabase, type ErpDatabase } from './db.ts';
+import { createCleanDatabase, createSeededDatabase, type ErpDatabase } from './db.ts';
 import { ErpError, ErpService } from './erp-service.ts';
 import { saveLocalSnapshot } from './persistence.ts';
 
@@ -138,7 +138,7 @@ function buildOpenApiSpec() {
   };
 }
 
-export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) {
+export function createTenantApiServer(db: ErpDatabase = process.env['ERP_DEMO_SEED'] === 'true' ? createSeededDatabase() : createCleanDatabase()) {
   const svc = new ErpService(db);
 
   const server = http.createServer(async (req, res) => {

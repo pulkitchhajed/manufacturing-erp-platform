@@ -4,6 +4,10 @@ import { esc, fmtInr, renderDataTable, toast } from '../components/ui.js';
 export function renderSelling(pane) {
   const box = state.data.items.find((i) => i.sku === 'FG-BX-L') || state.data.items[0];
   const custs = state.data.parties.filter((p) => p.partyType === 'CUSTOMER' || p.partyType === 'BOTH');
+  if (!box || custs.length === 0) {
+    pane.innerHTML = `<div class="hd"><div><h1>Production &amp; Sales</h1></div></div><div class="pn empty">Add at least one <b>Item</b> and one <b>CUSTOMER</b> party under <b>Masters &amp; UoM</b> first.</div>`;
+    return;
+  }
   const docs = state.data.documents.filter((d) => ['SALES_ORDER', 'TAX_INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE'].includes(d.docType));
 
   pane.innerHTML = `

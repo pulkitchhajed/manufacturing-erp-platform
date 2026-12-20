@@ -9,15 +9,15 @@ export function renderLogin(container, onSuccess) {
           <h1>Manufacturing ERP</h1>
           <p class="mu sm" style="margin-top:4px">Email + password sign-in · Multi-entity · Self-service password reset</p>
         </div>
-        <div><label>Email</label><input id="lg-email" value="owner@steelbox.in" autocomplete="email" /></div>
-        <div><label>Password</label><input id="lg-pass" type="password" value="OwnerPass@2026" autocomplete="current-password" /></div>
+        <div><label>Email</label><input id="lg-email" placeholder="you@company.in" autocomplete="email" /></div>
+        <div><label>Password</label><input id="lg-pass" type="password" placeholder="Enter your password" autocomplete="current-password" /></div>
         <button class="btn p" id="lg-submit">Sign in</button>
         <div class="row between">
           <button class="btn sm" id="lg-forgot">Forgot password?</button>
           <button class="btn sm" id="lg-reset">Have a reset token?</button>
         </div>
         <p class="sm mu" style="border-top:1px solid var(--line);padding-top:10px">
-          Demo: <b>owner@steelbox.in</b> / OwnerPass@2026 · <b>store@steelbox.in</b> / StorePass@2026 (server-masked!) · <b>ca@auditfirm.in</b> / CaPass@2026
+          New organization? Create your first Customer &amp; Tenant Owner account in the Super Admin Console (<code>http://localhost:4100</code>).
         </p>
       </div>
     </div>`;

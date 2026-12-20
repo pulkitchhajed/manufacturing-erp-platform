@@ -25,7 +25,36 @@ function rebuildLinearEdges(f) {
 
 export function renderFlowDesigner(pane) {
   const f = state.draftFlow;
-  if (!f) { pane.innerHTML = '<div class="pn empty">No flow configured.</div>'; return; }
+  if (!f) {
+    pane.innerHTML = `
+      <div class="hd"><div><h1>Flow Designer (DAG)</h1><p class="mu">Build your own operational flow from scratch.</p></div></div>
+      <div class="pn g" style="max-width:560px">
+        <h3>No flows created yet</h3>
+        <p class="mu sm">Start a blank custom flow or load a starter template for your company.</p>
+        <div class="row">
+          <button class="btn p" id="fd-new-hyb">+ Start Hybrid (In-House + Job Work)</button>
+          <button class="btn" id="fd-new-blank">+ Start Blank Flow</button>
+        </div>
+      </div>`;
+    pane.querySelector('#fd-new-hyb').onclick = () => {
+      state.draftFlow = {
+        schemaVersion: 2, docType: 'PRODUCTION_ROUTING', entryNodeId: 'step_1',
+        nodes: [
+          { id: 'step_1', type: 'DOCUMENT', label: 'Issue Material', roleRef: 'Tenant Owner', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'ISSUE_MATERIAL_TO_WIP' },
+          { id: 'step_2', type: 'OUTSIDE_OPERATION', label: 'Outside Job Work', roleRef: 'Tenant Owner', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'ISSUE_TO_JOB_WORKER' },
+          { id: 'step_3', type: 'OUTSIDE_OPERATION_RETURN', label: 'Receive From Vendor', roleRef: 'Tenant Owner', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'RECEIVE_FROM_JOB_WORKER' },
+          { id: 'step_4', type: 'DOCUMENT', label: 'Pack & Label FG', roleRef: 'Tenant Owner', qrPolicy: 'PRINT_NEW_LABELS', postingTrigger: 'RECORD_OUTPUT_FG' },
+        ],
+        edges: [{ from: 'step_1', to: 'step_2' }, { from: 'step_2', to: 'step_3' }, { from: 'step_3', to: 'step_4' }],
+      };
+      state.selNodeIdx = 0; renderFlowDesigner(pane);
+    };
+    pane.querySelector('#fd-new-blank').onclick = () => {
+      state.draftFlow = { schemaVersion: 2, docType: 'CUSTOM_FLOW', entryNodeId: 'step_1', nodes: [{ id: 'step_1', type: 'CUSTOM_STEP', label: 'Step 1', roleRef: 'Tenant Owner', qrPolicy: 'NONE' }], edges: [] };
+      state.selNodeIdx = 0; renderFlowDesigner(pane);
+    };
+    return;
+  }
   const sel = f.nodes[state.selNodeIdx] || f.nodes[0];
   const versions = [...state.data.flows].sort((a, b) => b.versionNumber - a.versionNumber);
 
@@ -128,7 +157,9 @@ export function renderFlowDesigner(pane) {
   pane.querySelector('#fd-pub').onclick = async () => {
     try {
       const live = state.data.flows[0];
-      const res = await api('/api/flows/publish', { method: 'POST', body: { docType: live.docType, name: live.name, graph: f } });
+      const docType = live?.docType || f.docType || 'PRODUCTION_ROUTING';
+      const name = live?.name || 'Custom Company Flow';
+      const res = await api('/api/flows/publish', { method: 'POST', body: { docType, name, graph: f } });
       toast(`Published Flow v${res.flow.versionNumber}`);
       await reloadBootstrap();
       renderFlowDesigner(pane);

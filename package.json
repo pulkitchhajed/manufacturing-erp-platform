@@ -12,6 +12,7 @@
     "apps/*"
   ],
   "scripts": {
+    "start": "node apps/dev-server.ts",
     "start:api": "node apps/api/src/server.ts",
     "start:admin": "node apps/admin-api/src/server.ts",
     "test": "node --test packages/*/src/*.test.ts",

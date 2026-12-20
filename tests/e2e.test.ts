@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { generateTotpCode } from '../packages/platform-core/src/totp.ts';
-import { createSeededDatabase } from '../apps/api/src/db.ts';
+import { createCleanDatabase, createSeededDatabase } from '../apps/api/src/db.ts';
 import { createTenantApiServer } from '../apps/api/src/server.ts';
 import { createAdminApiServer } from '../apps/admin-api/src/server.ts';
 
@@ -483,4 +483,17 @@ test('Full E2E: Auth, Field Masking, PO->GRN->QR->QC->Bill->JobWork->Invoice->Au
   } finally {
     await env.close();
   }
+});
+
+test('Clean database has ZERO demo tenants, companies, users, items, parties, or flows', () => {
+  const clean = createCleanDatabase();
+  assert.equal(clean.tenants.length, 0);
+  assert.equal(clean.companies.length, 0);
+  assert.equal(clean.users.length, 0);
+  assert.equal(clean.items.length, 0);
+  assert.equal(clean.parties.length, 0);
+  assert.equal(clean.flowVersions.length, 0);
+  assert.equal(clean.documents.length, 0);
+  assert.equal(clean.platformAdmins.length, 1);
+  assert.equal(clean.allUoms().length, 29);
 });

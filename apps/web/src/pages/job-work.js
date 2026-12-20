@@ -4,7 +4,11 @@ import { openQrScanModal } from '../components/qr-modal.js';
 
 export function renderJobWork(pane) {
   const steel = state.data.items.find((i) => i.sku === 'RM-ST-12') || state.data.items[0];
-  const jws = state.data.parties.filter((p) => p.partyType === 'JOB_WORKER');
+  const jws = state.data.parties.filter((p) => p.partyType === 'JOB_WORKER' || p.partyType === 'BOTH');
+  if (!steel || jws.length === 0) {
+    pane.innerHTML = `<div class="hd"><div><h1>Outsourced / Job Work (ITC-04)</h1></div></div><div class="pn empty">Add at least one <b>Item</b> and one <b>JOB_WORKER</b> party under <b>Masters &amp; UoM</b> first.</div>`;
+    return;
+  }
   pane.innerHTML = `
     <div class="hd"><div><h1>Outsourced / Job Work (ITC-04)</h1><p class="mu">All 5 subcontracting patterns · Printed outward Challan QR · Cost capitalization + TDS 194C</p></div></div>
     <div class="g c2">

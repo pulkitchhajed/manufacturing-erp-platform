@@ -520,7 +520,65 @@ export class ErpDatabase {
   }
 }
 
-/** Seed realistic multi-entity demo data matching PRD v4.0 exact math. */
+/**
+ * Clean production-like empty database (ZERO demo tenants/companies/users/items/parties/flows).
+ * Seeds ONLY:
+ *  - 1 platform Super Admin (from ADMIN_EMAIL / ADMIN_PASSWORD env, or admin@erphq.in / SuperAdmin@2026)
+ *  - Default SaaS plan definitions (FREE_LAUNCH + GROWTH_PRO)
+ *  - 29 standard UoMs live automatically via `db.allUoms()`
+ */
+export function createCleanDatabase(): ErpDatabase {
+  const db = new ErpDatabase();
+  const adminEmail = (process.env['ADMIN_EMAIL'] ?? 'admin@erphq.in').trim().toLowerCase();
+  const adminPassword = process.env['ADMIN_PASSWORD'] ?? 'SuperAdmin@2026';
+
+  db.platformAdmins.push({
+    id: randomUUID(),
+    email: adminEmail,
+    fullName: process.env['ADMIN_NAME'] ?? 'Platform Owner',
+    passwordHash: hashPassword(adminPassword),
+    mfaEnabled: false,
+    isActive: true,
+    createdAt: new Date().toISOString(),
+  });
+
+  db.saasPlans.push(
+    {
+      planCode: 'FREE_LAUNCH',
+      billingInterval: 'FREE_LAUNCH',
+      baseFeeInr: 0,
+      annualDiscountPct: 0,
+      perSeatFeeInr: 0,
+      includedSeats: null,
+      includedStorageGb: null,
+      includedDocsPerMonth: null,
+      includedGspCallsPerMonth: null,
+      overagePerExtraSeatInr: 0,
+      overagePerExtraGbInr: 0,
+      overagePerExtra100DocsInr: 0,
+      overagePerExtra100GspInr: 0,
+    },
+    {
+      planCode: 'GROWTH_PRO',
+      billingInterval: 'ANNUAL',
+      baseFeeInr: 2500,
+      annualDiscountPct: 10,
+      perSeatFeeInr: 0,
+      includedSeats: 10,
+      includedStorageGb: 5,
+      includedDocsPerMonth: 500,
+      includedGspCallsPerMonth: 250,
+      overagePerExtraSeatInr: 150,
+      overagePerExtraGbInr: 20,
+      overagePerExtra100DocsInr: 50,
+      overagePerExtra100GspInr: 60,
+    },
+  );
+
+  return db;
+}
+
+/** Seed realistic multi-entity demo data matching PRD v4.0 exact math (for automated tests / ERP_DEMO_SEED=true). */
 export function createSeededDatabase(): ErpDatabase {
   const db = new ErpDatabase();
 

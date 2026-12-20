@@ -12,7 +12,7 @@ import {
   type SaasPlanConfig,
   type UnitCostAssumptions,
 } from '../../../packages/saas-pricing-engine/src/index.ts';
-import { createSeededDatabase, type ErpDatabase } from '../../api/src/db.ts';
+import { createCleanDatabase, createSeededDatabase, type ErpDatabase } from '../../api/src/db.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ADMIN_WEB_DIR = join(__dirname, '..', '..', 'admin-web');
@@ -89,7 +89,7 @@ function serveAdminAsset(res: http.ServerResponse, reqPath: string): boolean {
  * - Zero access to tenant ERP data without Tenant Owner consent!
  * - Houses the SaaS Plan & Unit-Economics Pricing Calculator!
  */
-export function createAdminApiServer(db: ErpDatabase = createSeededDatabase()) {
+export function createAdminApiServer(db: ErpDatabase = process.env['ERP_DEMO_SEED'] === 'true' ? createSeededDatabase() : createCleanDatabase()) {
   const defaultCosts: UnitCostAssumptions = {
     infraCostPerCompanyInr: 120,
     storageCostPerGbInr: 2.5,
