@@ -424,6 +424,18 @@ export class ErpDatabase {
   readonly items: ItemEntity[] = [];
   readonly customUoms: UomDef[] = [];
   readonly flowVersions: FlowVersionEntity[] = [];
+  readonly flowRuns: Array<{
+    id: string;
+    tenantId: string;
+    companyId: string;
+    flowVersionId: string;
+    flowName: string;
+    status: 'IN_PROGRESS' | 'COMPLETED';
+    currentStepIdx: number;
+    entries: Array<{ nodeId: string; label: string; values: Record<string, unknown>; completedBy: string; completedAt: string }>;
+    createdAt: string;
+    completedAt?: string;
+  }> = [];
   readonly savedReports: SavedReportEntity[] = [];
   readonly labels: StockLabelEntity[] = [];
   readonly scanProofs: QrScanProofEntity[] = [];

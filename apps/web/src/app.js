@@ -4,6 +4,7 @@ import { renderLogin } from './pages/auth.js';
 import { renderSetup } from './pages/setup.js';
 import { renderHome } from './pages/home.js';
 import { renderFlowDesigner, DEFAULT_MENU } from './pages/flow-designer.js';
+import { renderRunFlow } from './pages/run-flow.js';
 import { renderMasters } from './pages/masters.js';
 import { renderBuying } from './pages/buying.js';
 import { renderStock } from './pages/stock.js';
@@ -16,7 +17,7 @@ import { renderTeam } from './pages/team.js';
 import { renderSettings } from './pages/settings.js';
 
 const ROUTES = {
-  home: renderHome, setup: renderSetup, flow: renderFlowDesigner, masters: renderMasters,
+  home: renderHome, setup: renderSetup, flow: renderFlowDesigner, 'run-flow': renderRunFlow, masters: renderMasters,
   buying: renderBuying, stock: renderStock, jobwork: renderJobWork, selling: renderSelling,
   money: renderMoney, depth: renderDepth, reports: renderReports, team: renderTeam, settings: renderSettings,
 };
@@ -56,6 +57,14 @@ function renderApp() {
     .map((m) => `<a data-nav="${m.key}" class="${tab === m.key ? 'on' : ''}">${esc(m.label)}</a>`)
     .join('');
 
+  const liveFlows = (state.data.flows || []).filter((fl) => fl.status === 'LIVE');
+  const myFlowLinks = liveFlows.length
+    ? `<div class="sb-group">My live flows</div>` + liveFlows.map((fl) => {
+        const activeRun = tab === 'run-flow' && location.hash.includes(fl.id);
+        return `<a data-runflow="${fl.id}" class="${activeRun ? 'on' : ''}">▶ ${esc(fl.name)}</a>`;
+      }).join('')
+    : '';
+
   root.innerHTML = `
     <div class="app">
       <aside class="sb">
@@ -65,6 +74,7 @@ function renderApp() {
           <select id="co-sw">${state.data.companies.map((c) => `<option value="${c.id}" ${c.id === state.data.activeCompanyId ? 'selected' : ''}>${esc(c.legalName)}</option>`).join('')}</select>
         </div>
         ${coreLinks}
+        ${myFlowLinks}
         ${moreLinks ? `<button class="sb-more" id="more-tog">${showMoreMenu ? 'Less tools ▴' : 'More tools ▾'}</button>${showMoreMenu ? moreLinks : ''}` : ''}
         <div class="sp"></div>
         <div class="sm mu" style="padding:8px 10px">${esc(state.data.user.fullName)}<br/>${esc(state.data.user.roleName)}</div>
@@ -72,6 +82,10 @@ function renderApp() {
       </aside>
       <main class="mn" id="pane"></main>
     </div>`;
+
+  root.querySelectorAll('[data-runflow]').forEach((a) => {
+    a.onclick = () => { location.hash = `#/run-flow?id=${a.dataset.runflow}`; renderApp(); };
+  });
 
   const moreBtn = root.querySelector('#more-tog');
   if (moreBtn) moreBtn.onclick = () => { showMoreMenu = !showMoreMenu; renderApp(); };

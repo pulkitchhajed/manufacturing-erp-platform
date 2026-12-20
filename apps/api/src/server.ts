@@ -475,6 +475,36 @@ export function createTenantApiServer(db: ErpDatabase = process.env['ERP_DEMO_SE
         reply(200, svc.simulateFlow(body['graph'] as any, (body['context'] as Record<string, unknown>) ?? {}));
         return;
       }
+      if (req.method === 'GET' && path === '/api/flows/runs') {
+        reply(200, db.flowRuns.filter((r) => r.companyId === session.activeCompanyId));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/flows/runs') {
+        const body = await readJson(req);
+        const fv = db.flowVersions.find((f) => f.id === String(body['flowVersionId'] ?? '') && f.companyId === session.activeCompanyId);
+        if (!fv) throw new ErpError(404, 'FLOW_NOT_FOUND', 'Published flow not found.');
+        const run = {
+          id: `RUN-${Date.now().toString(36).toUpperCase()}`,
+          tenantId: session.tenantId,
+          companyId: session.activeCompanyId,
+          flowVersionId: fv.id,
+          flowName: fv.name,
+          status: (body['status'] === 'COMPLETED' ? 'COMPLETED' : 'IN_PROGRESS') as 'IN_PROGRESS' | 'COMPLETED',
+          currentStepIdx: Number(body['currentStepIdx'] ?? 0),
+          entries: Array.isArray(body['entries']) ? body['entries'] : [],
+          createdAt: new Date().toISOString(),
+          completedAt: body['status'] === 'COMPLETED' ? new Date().toISOString() : undefined,
+        };
+        db.flowRuns.push(run);
+        db.bumpMeter(session.activeCompanyId, session.tenantId, 'documentsCount');
+        db.audit.append({
+          tenantId: session.tenantId, companyId: session.activeCompanyId, actorType: 'TENANT_USER', actorId: session.userId,
+          action: 'FLOW_RUN_SAVED', entityType: 'FLOW_RUN', entityId: run.id,
+          newValues: { flowName: run.flowName, status: run.status, stepsDone: run.entries.length },
+        });
+        reply(201, run);
+        return;
+      }
 
       // Buying, QC, Landed Cost
       if (req.method === 'POST' && path === '/api/po') {

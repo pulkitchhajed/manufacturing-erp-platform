@@ -283,8 +283,10 @@ export function renderFlowDesigner(pane, navigate) {
       try {
         const live = state.data.flows[0];
         const res = await api('/api/flows/publish', { method: 'POST', body: { docType: live?.docType || f.docType || 'PRODUCTION_ROUTING', name: live?.name || 'My Company Flow', graph: f } });
-        toast(`Saved & published version ${res.flow.versionNumber}!`);
-        await reloadBootstrap(); renderFlowDesigner(pane, navigate);
+        toast(`Live! Open "${res.flow.name}" in the left menu under My live flows.`);
+        await reloadBootstrap();
+        location.hash = `#/run-flow?id=${res.flow.id}`;
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
       } catch (e) { toast(e.message, true); }
     };
     pane.querySelectorAll('[data-open]').forEach((el) => {
@@ -522,8 +524,10 @@ export function renderFlowDesigner(pane, navigate) {
     try {
       const live = state.data.flows[0];
       const res = await api('/api/flows/publish', { method: 'POST', body: { docType: live?.docType || f.docType || 'PRODUCTION_ROUTING', name: live?.name || 'My Company Flow', graph: f } });
-      toast(`Saved & published version ${res.flow.versionNumber}!`);
-      await reloadBootstrap(); renderFlowDesigner(pane, navigate);
+      toast(`Live! Open "${res.flow.name}" in the left menu under My live flows.`);
+      await reloadBootstrap();
+      location.hash = `#/run-flow?id=${res.flow.id}`;
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
     } catch (e) { toast(e.message, true); }
   };
   pane.querySelectorAll('[data-revert]').forEach((b) => {
