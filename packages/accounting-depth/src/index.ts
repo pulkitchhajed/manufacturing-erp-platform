@@ -230,6 +230,10 @@ export interface PdfTemplateConfig {
   termsText: string;
 }
 
+function escapeHtml(val: unknown): string {
+  return String(val ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+}
+
 export function renderConfigurableInvoiceHtml(
   tpl: PdfTemplateConfig,
   data: {
@@ -251,21 +255,21 @@ export function renderConfigurableInvoiceHtml(
   const pad = tpl.layout === 'COMPACT' ? '16px' : '28px';
   const color = /^#[0-9a-fA-F]{3,6}$/.test(tpl.accentColor) ? tpl.accentColor : '#2f6f4f';
   const logoHtml = tpl.layout === 'LOGO_TOP' && data.logoSvg ? `<div style="margin-bottom:10px;max-width:64px">${data.logoSvg}</div>` : '';
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${data.docNumber}</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(data.docNumber)}</title>
 <style>body{font-family:"DM Sans",Arial,sans-serif;background:#fafaf7;color:#1c1c1a;padding:24px;margin:0}
 .doc{max-width:740px;margin:auto;background:#fff;border-top:4px solid ${color};border-radius:10px;padding:${pad};box-shadow:0 0 0 1px #e4e2dc}
 .row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #eeece6}
 .badge{display:inline-block;background:#e6f0e9;color:${color};font-size:11px;font-weight:600;padding:2px 8px;border-radius:6px}</style></head>
-<body><div class="doc">${logoHtml}<h2 style="margin:0;color:${color}">${data.companyName}</h2>
-<p style="margin:4px 0 14px;color:#6b6b66;font-size:12.5px">GSTIN: ${data.gstin} · ${data.address}</p>
-<div class="row"><span><b>Tax Invoice:</b> ${data.docNumber}</span><span><b>Date:</b> ${data.docDate}</span></div>
-<div class="row"><span><b>Bill To:</b> ${data.partyName}</span><span>${data.irn ? `<span class="badge">IRN: ${data.irn.slice(0, 14)}…</span>` : ''}</span></div>
-${tpl.showEwayBill && data.ewayBillNo ? `<div class="row"><span>E-Way Bill</span><span>${data.ewayBillNo}</span></div>` : ''}
+<body><div class="doc">${logoHtml}<h2 style="margin:0;color:${color}">${escapeHtml(data.companyName)}</h2>
+<p style="margin:4px 0 14px;color:#6b6b66;font-size:12.5px">GSTIN: ${escapeHtml(data.gstin)} · ${escapeHtml(data.address)}</p>
+<div class="row"><span><b>Tax Invoice:</b> ${escapeHtml(data.docNumber)}</span><span><b>Date:</b> ${escapeHtml(data.docDate)}</span></div>
+<div class="row"><span><b>Bill To:</b> ${escapeHtml(data.partyName)}</span><span>${data.irn ? `<span class="badge">IRN: ${escapeHtml(data.irn.slice(0, 14))}…</span>` : ''}</span></div>
+${tpl.showEwayBill && data.ewayBillNo ? `<div class="row"><span>E-Way Bill</span><span>${escapeHtml(data.ewayBillNo)}</span></div>` : ''}
 <div class="row"><span>Taxable Value</span><span>₹${data.taxable.toFixed(2)}</span></div>
 <div class="row"><span>GST</span><span>₹${data.gst.toFixed(2)}</span></div>
 <div class="row"><b>Grand Total</b><b style="color:${color}">₹${data.total.toFixed(2)}</b></div>
-${tpl.showBankDetails ? `<p style="font-size:12px;color:#6b6b66;margin-top:14px"><b>Bank:</b> ${data.bankDetails}</p>` : ''}
-${tpl.showTerms ? `<p style="font-size:11.5px;color:#6b6b66;margin-top:8px"><b>Terms:</b> ${tpl.termsText}</p>` : ''}
+${tpl.showBankDetails ? `<p style="font-size:12px;color:#6b6b66;margin-top:14px"><b>Bank:</b> ${escapeHtml(data.bankDetails)}</p>` : ''}
+${tpl.showTerms ? `<p style="font-size:11.5px;color:#6b6b66;margin-top:8px"><b>Terms:</b> ${escapeHtml(tpl.termsText)}</p>` : ''}
 </div></body></html>`;
 }
 
@@ -276,10 +280,10 @@ export function renderA4LabelGridHtml(
   const cells = labels
     .map(
       (l) => `<div style="border:1px dashed #bdbab0;border-radius:6px;padding:10px;page-break-inside:avoid">
-        <div style="font-size:11px;font-weight:700">${l.itemName}</div>
-        <div style="font-size:10px;color:#6b6b66">Batch: ${l.batchCode} · ${l.qtyText}</div>
-        <div style="margin-top:6px;padding:6px;background:#f3f2ee;border-radius:4px;font-family:monospace;font-size:9.5px">[QR] ${l.qrPayload}</div>
-        <div style="font-size:9px;color:#6b6b66;margin-top:4px">${l.labelCode}</div>
+        <div style="font-size:11px;font-weight:700">${escapeHtml(l.itemName)}</div>
+        <div style="font-size:10px;color:#6b6b66">Batch: ${escapeHtml(l.batchCode)} · ${escapeHtml(l.qtyText)}</div>
+        <div style="margin-top:6px;padding:6px;background:#f3f2ee;border-radius:4px;font-family:monospace;font-size:9.5px">[QR] ${escapeHtml(l.qrPayload)}</div>
+        <div style="font-size:9px;color:#6b6b66;margin-top:4px">${escapeHtml(l.labelCode)}</div>
       </div>`,
     )
     .join('');

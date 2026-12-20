@@ -15,25 +15,57 @@ import { createSeededDatabase, type ErpDatabase } from '../../api/src/db.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ADMIN_WEB_DIR = join(__dirname, '..', '..', 'admin-web');
+const IS_PROD = process.env['NODE_ENV'] === 'production';
+const MAX_BODY_BYTES = 1024 * 1024;
+const adminRateBuckets = new Map<string, number[]>();
+
+function checkAdminRate(key: string, max: number, windowMs: number): boolean {
+  const now = Date.now();
+  const hits = (adminRateBuckets.get(key) ?? []).filter((t) => now - t < windowMs);
+  if (hits.length >= max) return false;
+  hits.push(now);
+  adminRateBuckets.set(key, hits);
+  return true;
+}
+
+function parseCookies(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return out;
+}
 
 async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
-  for await (const ch of req) chunks.push(ch as Buffer);
+  let total = 0;
+  for await (const ch of req) {
+    const buf = ch as Buffer;
+    total += buf.length;
+    if (total > MAX_BODY_BYTES) throw new Error('PAYLOAD_TOO_LARGE');
+    chunks.push(buf);
+  }
   if (chunks.length === 0) return {};
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}): void {
-  res.writeHead(status, {
+  const allowedOrigin = process.env['ADMIN_ALLOWED_ORIGIN'] || (IS_PROD ? '' : 'http://localhost:4100');
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
-    'Access-Control-Allow-Origin': '*',
+    'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; object-src 'none'",
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
     ...extra,
-  });
+  };
+  if (allowedOrigin) headers['Access-Control-Allow-Origin'] = allowedOrigin;
+  res.writeHead(status, headers);
   res.end(JSON.stringify(body));
 }
 
@@ -85,6 +117,16 @@ export function createAdminApiServer(db: ErpDatabase = createSeededDatabase()) {
       }
 
       if (req.method === 'POST' && path === '/admin/auth/login') {
+        const ip = req.socket.remoteAddress ?? 'unknown';
+        if (!checkAdminRate(`admin-login:${ip}`, 15, 60_000)) {
+          sendJson(res, 429, { error: 'RATE_LIMITED' });
+          return;
+        }
+        const allowlist = (process.env['ADMIN_IP_ALLOWLIST'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+        if (allowlist.length > 0 && !allowlist.includes(ip)) {
+          sendJson(res, 403, { error: 'IP_NOT_ALLOWED' });
+          return;
+        }
         const body = await readJson(req);
         const email = String(body['email'] ?? '').trim().toLowerCase();
         const admin = db.platformAdmins.find((a) => a.email === email && a.isActive);
@@ -99,20 +141,23 @@ export function createAdminApiServer(db: ErpDatabase = createSeededDatabase()) {
           allowedCompanyIds: [],
           scopeType: 'TENANT_OWNER',
           clientType: 'WEB',
+          ip,
           ttlMinutes: 30,
         });
+        const cookieFlags = `HttpOnly; SameSite=Strict; Path=/${IS_PROD ? '; Secure' : ''}`;
         sendJson(
           res,
           200,
           { token: sess.rawToken, admin: { id: admin.id, email: admin.email, fullName: admin.fullName } },
-          { 'Set-Cookie': `erp_admin_sess=${encodeURIComponent(sess.rawToken)}; HttpOnly; SameSite=Strict; Path=/` },
+          { 'Set-Cookie': `erp_admin_sess=${encodeURIComponent(sess.rawToken)}; ${cookieFlags}` },
         );
         return;
       }
 
-      // Authenticate Super Admin token
+      // Authenticate Super Admin token (Bearer OR HttpOnly erp_admin_sess cookie)
       const authHeader = req.headers['authorization'];
-      const rawToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : undefined;
+      const cookies = parseCookies(req.headers['cookie']);
+      const rawToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : cookies['erp_admin_sess'];
       const adminSess = rawToken ? db.adminSessions.authenticate(rawToken) : null;
       if (!adminSess) {
         sendJson(res, 401, { error: 'ADMIN_UNAUTHORIZED' });
@@ -186,6 +231,10 @@ export function createAdminApiServer(db: ErpDatabase = createSeededDatabase()) {
         const ownerPassword = String(body['ownerPassword'] ?? '');
         if (!legalName || !ownerEmail || !ownerName || ownerPassword.length < 8) {
           sendJson(res, 400, { error: 'INVALID_TENANT_INPUT', message: 'legalName, ownerEmail, ownerName, and 8+ char ownerPassword required.' });
+          return;
+        }
+        if (db.users.some((u) => u.email === ownerEmail && u.status !== 'REMOVED')) {
+          sendJson(res, 409, { error: 'DUPLICATE_OWNER_EMAIL', message: 'Owner email is already registered.' });
           return;
         }
         const tenantId = randomUUID();
@@ -283,7 +332,13 @@ export function createAdminApiServer(db: ErpDatabase = createSeededDatabase()) {
 
       sendJson(res, 404, { error: 'NOT_FOUND', path });
     } catch (err) {
-      sendJson(res, 500, { error: 'INTERNAL_ERROR', message: (err as Error).message });
+      const msg = (err as Error).message;
+      if (msg === 'PAYLOAD_TOO_LARGE') {
+        sendJson(res, 413, { error: 'PAYLOAD_TOO_LARGE' });
+        return;
+      }
+      console.error(JSON.stringify({ level: 'error', service: 'super-admin-api', path, msg }));
+      sendJson(res, 500, { error: 'INTERNAL_ERROR', message: IS_PROD ? 'An unexpected error occurred.' : msg });
     }
   });
 
@@ -294,6 +349,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const port = Number(process.env['ADMIN_PORT'] ?? 4100);
   const { server } = createAdminApiServer();
   server.listen(port, () => {
-    console.log(`Isolated Super Admin API running at http://localhost:${port}`);
+    console.log(JSON.stringify({ level: 'info', service: 'super-admin-api', port, env: process.env['NODE_ENV'] ?? 'development' }));
   });
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+    process.on(sig, () => server.close(() => process.exit(0)));
+  }
 }

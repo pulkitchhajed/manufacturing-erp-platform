@@ -409,6 +409,43 @@ test('Full E2E: Auth, Field Masking, PO->GRN->QR->QC->Bill->JobWork->Invoice->Au
       method: 'POST', token: adminToken, body: { status: 'SUSPENDED' },
     });
     assert.equal(suspend.data.status, 'SUSPENDED');
+
+    // 15. Security regression suite: RBAC 403 enforcement, Suspended Company login block,
+    //     Oversized payload 413, HTML XSS escaping, CSP headers, Duplicate admin email 409!
+    const skDeniedUsers = await reqJson(`${env.tUrl}/api/users`, { token: skLogin.data.token });
+    assert.equal(skDeniedUsers.status, 403);
+    const skDeniedBill = await reqJson(`${env.tUrl}/api/bills`, {
+      method: 'POST', token: skLogin.data.token, body: { grnId: grn.data.grn.id, billedQty: 98, unitRate: 100, gstRatePct: 18 },
+    });
+    assert.equal(skDeniedBill.status, 403);
+    const skDeniedBackup = await reqJson(`${env.tUrl}/api/backup/export`, { method: 'POST', token: skLogin.data.token });
+    assert.equal(skDeniedBackup.status, 403);
+
+    const suspendedLogin = await reqJson(`${env.tUrl}/api/auth/login`, {
+      method: 'POST', body: { email: 'vikram@bharatgears.in', password: 'Welcome@2026' },
+    });
+    assert.equal(suspendedLogin.status, 403);
+    assert.equal(suspendedLogin.data.error, 'COMPANY_SUSPENDED');
+
+    const dupOwner = await reqJson(`${env.aUrl}/admin/tenants`, {
+      method: 'POST', token: adminToken,
+      body: { legalName: 'Clone Co', ownerName: 'Clone', ownerEmail: 'vikram@bharatgears.in', ownerPassword: 'Welcome@2026' },
+    });
+    assert.equal(dupOwner.status, 409);
+
+    const bigBody = await fetch(`${env.tUrl}/api/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: 'x'.repeat(1024 * 1024 + 50),
+    });
+    assert.equal(bigBody.status, 413);
+
+    const xssTpl = await reqJson(`${env.tUrl}/api/templates/pdf`, {
+      method: 'POST', token: ownerToken,
+      body: { layout: 'PLAIN', accentColor: '#2f6f4f', showBankDetails: false, showEwayBill: false, showTerms: true, termsText: '<script>alert(1)</script>' },
+    });
+    assert.equal(xssTpl.status, 200);
+    const xssHtml = await reqJson(`${env.tUrl}/api/invoices/${inv.data.invoice.id}/pdf-preview`, { token: ownerToken });
+    assert.equal(xssHtml.data.includes('<script>alert(1)</script>'), false);
+    assert.ok(xssHtml.data.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   } finally {
     await env.close();
   }

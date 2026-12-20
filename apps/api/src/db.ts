@@ -376,7 +376,16 @@ export interface CompanyMeterEntity {
 }
 
 export class ErpDatabase {
-  readonly qrSecret = process.env['QR_HMAC_SECRET'] ?? 'dev-erp-qr-hmac-secret-change-in-prod';
+  readonly qrSecret: string = (() => {
+    const envSecret = process.env['QR_HMAC_SECRET'];
+    if (process.env['NODE_ENV'] === 'production') {
+      if (!envSecret || envSecret.length < 24 || envSecret.includes('CHANGE_ME')) {
+        throw new Error('FATAL: QR_HMAC_SECRET must be set to >= 24 random characters in production.');
+      }
+      return envSecret;
+    }
+    return envSecret ?? 'dev-erp-qr-hmac-secret-change-in-prod';
+  })();
   readonly sessions = new SessionStore();
   readonly adminSessions = new SessionStore();
   readonly audit = new AuditLogChain();

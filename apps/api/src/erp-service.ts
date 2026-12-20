@@ -283,6 +283,10 @@ export class ErpService {
     user.lockedUntil = undefined;
 
     const activeCompanyId = user.primaryCompanyId ?? user.allowedCompanyIds[0]!;
+    const activeCompany = this.db.companies.find((c) => c.id === activeCompanyId);
+    if (!activeCompany || activeCompany.status === 'SUSPENDED' || activeCompany.status === 'ARCHIVED') {
+      throw new ErpError(403, 'COMPANY_SUSPENDED', 'Company is suspended.');
+    }
     const created = this.db.sessions.create({
       userId: user.id,
       tenantId: user.tenantId,
@@ -902,6 +906,12 @@ export class ErpService {
     gstRatePct: number;
     generateIrn?: boolean;
   }) {
+    if (!this.db.parties.some((p) => p.id === input.partyId && p.companyId === ctx.activeCompanyId)) {
+      throw new ErpError(404, 'PARTY_NOT_FOUND', 'Customer not found in active company.');
+    }
+    if (!this.db.items.some((i) => i.id === input.itemId && i.companyId === ctx.activeCompanyId)) {
+      throw new ErpError(404, 'ITEM_NOT_FOUND', 'Item not found in active company.');
+    }
     const docNumber = this.db.nextDocNumber(ctx.activeCompanyId, 'INV', 'TAX_INVOICE');
     if (!isValidGstInvoiceNumber(docNumber)) {
       throw new ErpError(400, 'INVALID_INVOICE_NO', 'Invoice number violates GST Rule 46 (max 16 chars).');

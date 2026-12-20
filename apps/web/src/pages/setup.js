@@ -1,5 +1,5 @@
 import { api, reloadBootstrap } from '../api.js';
-import { toast } from '../components/ui.js';
+import { esc, toast } from '../components/ui.js';
 
 let step = 1;
 const wiz = { legalName: '', whatWeMake: '', gstin: '', template: 'Hybrid In-House + Job Work', negPolicy: 'BLOCK', dualUom: true };
@@ -7,18 +7,18 @@ const wiz = { legalName: '', whatWeMake: '', gstin: '', template: 'Hybrid In-Hou
 export function renderSetup(pane, navigate) {
   const stepHtml = {
     1: `<h3>Step 1 of 4 — Company Details</h3>
-        <div><label>Legal Name (auto-generates unique company_code)</label><input id="w-name" value="${wiz.legalName}" placeholder="e.g., Apex Metal Works Pvt Ltd"/></div>
-        <div><label>What do you make?</label><input id="w-make" value="${wiz.whatWeMake}" placeholder="e.g., Sheet metal enclosures"/></div>
-        <div><label>GSTIN (optional at setup)</label><input id="w-gst" value="${wiz.gstin}" placeholder="23ABCDE1234F1Z5"/></div>`,
+        <div><label>Legal Name (auto-generates unique company_code)</label><input id="w-name" value="${esc(wiz.legalName)}" placeholder="e.g., Apex Metal Works Pvt Ltd"/></div>
+        <div><label>What do you make?</label><input id="w-make" value="${esc(wiz.whatWeMake)}" placeholder="e.g., Sheet metal enclosures"/></div>
+        <div><label>GSTIN (optional at setup)</label><input id="w-gst" value="${esc(wiz.gstin)}" placeholder="23ABCDE1234F1Z5"/></div>`,
     2: `<h3>Step 2 of 4 — Pick Starting Flow Template</h3>
         <div class="g c2">${['Discrete + BOM', 'Hybrid In-House + Job Work', 'Batch/Process + Expiry', 'Trading & Light Assembly', 'Job Work Service Provider'].map((t) =>
-          `<button class="btn ${wiz.template === t ? 'p' : ''}" data-tpl="${t}">${t}</button>`).join('')}</div>`,
+          `<button class="btn ${wiz.template === t ? 'p' : ''}" data-tpl="${esc(t)}">${esc(t)}</button>`).join('')}</div>`,
     3: `<h3>Step 3 of 4 — Policies &amp; Universal UoM</h3>
         <div><label>Negative Stock Policy</label><select id="w-neg"><option value="BLOCK" ${wiz.negPolicy==='BLOCK'?'selected':''}>Block (default)</option><option value="WARN_AND_ALLOW" ${wiz.negPolicy==='WARN_AND_ALLOW'?'selected':''}>Warn &amp; Allow (audit-logged)</option></select></div>
         <label><input type="checkbox" id="w-dual" ${wiz.dualUom ? 'checked' : ''} /> Enable Dual-UoM / Catch-Weight (e.g., kg ↔ sheets)</label>
         <p class="sm mu">Logo upload (sanitized SVG/PNG) &amp; Bin QR codes are ready right after creation in Settings.</p>`,
     4: `<h3>Step 4 of 4 — Review &amp; Launch Legal Entity</h3>
-        <p class="sm"><b>Company:</b> ${wiz.legalName || '(enter in Step 1)'}<br/><b>Template:</b> ${wiz.template}<br/><b>Negative Stock:</b> ${wiz.negPolicy} · <b>Dual-UoM:</b> ${wiz.dualUom ? 'Yes' : 'No'}</p>
+        <p class="sm"><b>Company:</b> ${esc(wiz.legalName) || '(enter in Step 1)'}<br/><b>Template:</b> ${esc(wiz.template)}<br/><b>Negative Stock:</b> ${esc(wiz.negPolicy)} · <b>Dual-UoM:</b> ${wiz.dualUom ? 'Yes' : 'No'}</p>
         <button class="btn p" id="w-finish">Create Legal Entity &amp; Open Home</button>`,
   }[step];
 

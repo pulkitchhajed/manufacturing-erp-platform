@@ -2,16 +2,36 @@ import http from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stripHiddenFields, type SessionRecord } from '../../../packages/platform-core/src/index.ts';
+import { checkPermission, stripHiddenFields, type SessionRecord } from '../../../packages/platform-core/src/index.ts';
+import type { RbacAction } from '../../../packages/shared-types/src/index.ts';
 import { createSeededDatabase, type ErpDatabase } from './db.ts';
 import { ErpError, ErpService } from './erp-service.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = join(__dirname, '..', '..', 'web');
+const IS_PROD = process.env['NODE_ENV'] === 'production';
+const MAX_BODY_BYTES = 1024 * 1024; // 1 MB JSON payload cap
+
+// Sliding-window rate limiter (auth/reset endpoints)
+const rateBuckets = new Map<string, number[]>();
+function checkRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
+  const now = Date.now();
+  const hits = (rateBuckets.get(key) ?? []).filter((t) => now - t < windowMs);
+  if (hits.length >= maxRequests) return false;
+  hits.push(now);
+  rateBuckets.set(key, hits);
+  return true;
+}
 
 async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
-  for await (const ch of req) chunks.push(ch as Buffer);
+  let total = 0;
+  for await (const ch of req) {
+    const buf = ch as Buffer;
+    total += buf.length;
+    if (total > MAX_BODY_BYTES) throw new ErpError(413, 'PAYLOAD_TOO_LARGE', 'Request body exceeds 1 MB limit.');
+    chunks.push(buf);
+  }
   if (chunks.length === 0) return {};
   const raw = Buffer.concat(chunks).toString('utf8');
   return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
@@ -29,16 +49,19 @@ function parseCookies(header: string | undefined): Record<string, string> {
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown, extraHeaders: Record<string, string> = {}): void {
-  res.writeHead(status, {
+  const allowedOrigin = process.env['APP_ALLOWED_ORIGIN'] || (IS_PROD ? '' : 'http://localhost:4000');
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'same-origin',
-    'Access-Control-Allow-Origin': '*',
+    'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; object-src 'none'",
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Company-Id',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     ...extraHeaders,
-  });
+  };
+  if (allowedOrigin) headers['Access-Control-Allow-Origin'] = allowedOrigin;
+  res.writeHead(status, headers);
   res.end(JSON.stringify(body));
 }
 
@@ -143,8 +166,12 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
         return;
       }
 
-      // Public Auth Endpoints
+      // Public Auth Endpoints (rate-limited!)
       if (req.method === 'POST' && path === '/api/auth/login') {
+        const ip = req.socket.remoteAddress ?? 'unknown';
+        if (!checkRateLimit(`login:${ip}`, 30, 60_000)) {
+          throw new ErpError(429, 'RATE_LIMITED', 'Too many login attempts. Please wait a minute.');
+        }
         const body = await readJson(req);
         const result = svc.login({
           email: String(body['email'] ?? ''),
@@ -152,20 +179,29 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
           companyCode: body['companyCode'] ? String(body['companyCode']) : undefined,
           clientType: body['clientType'] === 'MOBILE' ? 'MOBILE' : 'WEB',
           deviceId: body['deviceId'] ? String(body['deviceId']) : undefined,
-          ip: req.socket.remoteAddress,
+          ip,
         });
+        const cookieFlags = `HttpOnly; SameSite=Lax; Path=/${IS_PROD ? '; Secure' : ''}`;
         sendJson(
           res,
           200,
           { token: result.rawToken, refreshToken: result.rawRefreshToken, activeCompanyId: result.session.activeCompanyId, user: result.user },
-          { 'Set-Cookie': `erp_sess=${encodeURIComponent(result.rawToken)}; HttpOnly; SameSite=Lax; Path=/` },
+          { 'Set-Cookie': `erp_sess=${encodeURIComponent(result.rawToken)}; ${cookieFlags}` },
         );
         return;
       }
       if (req.method === 'POST' && path === '/api/auth/forgot-password') {
+        const ip = req.socket.remoteAddress ?? 'unknown';
+        if (!checkRateLimit(`forgot:${ip}`, 10, 60_000)) {
+          throw new ErpError(429, 'RATE_LIMITED', 'Too many reset requests. Please wait.');
+        }
         const body = await readJson(req);
         const token = svc.requestPasswordReset(String(body['email'] ?? ''));
-        sendJson(res, 200, { ok: true, message: 'If that email exists, a reset link was sent.', devResetToken: token?.resetToken });
+        sendJson(res, 200, {
+          ok: true,
+          message: 'If that email exists, a reset link was sent.',
+          ...(!IS_PROD && token ? { devResetToken: token.resetToken } : {}),
+        });
         return;
       }
       if (req.method === 'POST' && path === '/api/auth/reset-password') {
@@ -194,8 +230,34 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
         session.activeCompanyId = reqCompanyId;
       }
       const user = db.users.find((u) => u.id === session.userId);
-      const hidden = user?.hiddenFields ?? [];
+      const tenant = db.tenants.find((t) => t.id === session.tenantId);
+      const activeCompany = db.companies.find((c) => c.id === session.activeCompanyId);
+      if (!user || user.status !== 'ACTIVE') throw new ErpError(403, 'USER_DISABLED', 'Account is disabled.');
+      if (!tenant || tenant.status === 'SUSPENDED' || tenant.status === 'DELETED') {
+        throw new ErpError(403, 'TENANT_SUSPENDED', 'Organization is suspended.');
+      }
+      if (!activeCompany || activeCompany.status === 'SUSPENDED' || activeCompany.status === 'ARCHIVED') {
+        throw new ErpError(403, 'COMPANY_SUSPENDED', 'Active company is suspended.');
+      }
+      const hidden = user.hiddenFields;
       const reply = (status: number, data: unknown) => sendJson(res, status, stripHiddenFields(data, hidden));
+      const requirePerm = (docType: string, action: RbacAction) => {
+        const resAuth = checkPermission(
+          {
+            userId: user.id,
+            tenantStatus: tenant.status,
+            userStatus: user.status,
+            scopeType: user.scopeType,
+            allowedCompanyIds: user.allowedCompanyIds,
+            plantIds: user.plantIds,
+            warehouseIds: user.warehouseIds,
+            actions: user.actions,
+            hiddenFields: user.hiddenFields,
+          },
+          { companyId: session.activeCompanyId, docType, action },
+        );
+        if (!resAuth.allowed) throw new ErpError(403, 'FORBIDDEN', resAuth.reason);
+      };
 
       // Workspace & Auth Management
       if (req.method === 'GET' && path === '/api/bootstrap') {
@@ -245,23 +307,13 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
         reply(200, { ok: db.sessions.revokeById(sid) });
         return;
       }
-      if (req.method === 'PUT' && path === '/api/companies/profile') {
-        reply(200, svc.updateCompanyProfileAndPolicies(session, (await readJson(req)) as any));
-        return;
-      }
       if (req.method === 'POST' && path === '/api/locations') {
+        requirePerm('COMPANY', 'EDIT');
         reply(201, svc.createLocationBin(session, (await readJson(req)) as any));
         return;
       }
-      if (req.method === 'POST' && path === '/api/items') {
-        reply(201, svc.createItem(session, (await readJson(req)) as any));
-        return;
-      }
-      if (req.method === 'POST' && path === '/api/parties') {
-        reply(201, svc.createParty(session, (await readJson(req)) as any));
-        return;
-      }
       if (req.method === 'POST' && path === '/api/uoms') {
+        requirePerm('MASTERS', 'CREATE');
         reply(201, svc.createCustomUom((await readJson(req)) as any));
         return;
       }
@@ -280,15 +332,39 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
         return;
       }
       if (req.method === 'POST' && path === '/api/vouchers') {
+        requirePerm('ACCOUNTS', 'CREATE');
         reply(201, svc.postManualVoucher(session, (await readJson(req)) as any));
         return;
       }
       if (req.method === 'POST' && path === '/api/payments') {
+        requirePerm('ACCOUNTS', 'CREATE');
         reply(201, svc.recordPartyPayment(session, (await readJson(req)) as any));
         return;
       }
       if (req.method === 'POST' && path === '/api/credit-debit-notes') {
+        requirePerm('ACCOUNTS', 'CREATE');
         reply(201, svc.createCreditOrDebitNote(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/items') {
+        requirePerm('MASTERS', 'CREATE');
+        reply(201, svc.createItem(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/parties') {
+        requirePerm('MASTERS', 'CREATE');
+        reply(201, svc.createParty(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'PUT' && path === '/api/companies/profile') {
+        requirePerm('COMPANY', 'EDIT');
+        reply(200, svc.updateCompanyProfileAndPolicies(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/import/commit') {
+        requirePerm('MASTERS', 'CREATE');
+        const body = await readJson(req);
+        reply(201, svc.commitCsvImport(session, String(body['payload'] ?? '')));
         return;
       }
       if (req.method === 'GET' && path.startsWith('/api/ledger/party/')) {
@@ -310,12 +386,8 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
         return;
       }
       if (req.method === 'POST' && path === '/api/reports') {
+        requirePerm('REPORTS', 'CREATE');
         reply(201, svc.createSavedReport(session, (await readJson(req)) as any));
-        return;
-      }
-      if (req.method === 'POST' && path === '/api/import/commit') {
-        const body = await readJson(req);
-        reply(201, svc.commitCsvImport(session, String(body['payload'] ?? '')));
         return;
       }
       if (req.method === 'GET' && path === '/api/companies') {
@@ -323,6 +395,7 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
         return;
       }
       if (req.method === 'POST' && path === '/api/companies') {
+        requirePerm('COMPANY', 'CREATE');
         const body = await readJson(req);
         reply(201, svc.createCompanyEntity(session, body as any));
         return;
@@ -336,20 +409,24 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
         return;
       }
       if (req.method === 'POST' && path === '/api/companies/logo-svg') {
+        requirePerm('COMPANY', 'EDIT');
         const body = await readJson(req);
         reply(200, svc.uploadCompanyLogoSvg(session, String(body['svg'] ?? '')));
         return;
       }
       if (req.method === 'GET' && path === '/api/users') {
+        requirePerm('USERS', 'VIEW');
         reply(200, db.users.filter((u) => u.tenantId === session.tenantId).map((u) => ({ ...u, passwordHash: undefined })));
         return;
       }
       if (req.method === 'POST' && path === '/api/users') {
+        requirePerm('USERS', 'CREATE');
         const body = await readJson(req);
         reply(201, svc.createCompanyUser(session, body as any));
         return;
       }
       if (req.method === 'POST' && path.startsWith('/api/users/') && path.endsWith('/disable')) {
+        requirePerm('USERS', 'EDIT');
         const id = path.split('/')[3]!;
         reply(200, svc.disableUser(session, id));
         return;
@@ -375,11 +452,13 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
         return;
       }
       if (req.method === 'POST' && path === '/api/flows/publish') {
+        requirePerm('FLOW', 'APPROVE');
         const body = await readJson(req);
         reply(201, svc.publishFlow(session, body as any));
         return;
       }
       if (req.method === 'POST' && path === '/api/flows/simulate') {
+        requirePerm('FLOW', 'VIEW');
         const body = await readJson(req);
         reply(200, svc.simulateFlow(body['graph'] as any, (body['context'] as Record<string, unknown>) ?? {}));
         return;
@@ -387,46 +466,56 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
 
       // Buying, QC, Landed Cost
       if (req.method === 'POST' && path === '/api/po') {
+        requirePerm('PO', 'CREATE');
         reply(201, svc.createPurchaseOrder(session, (await readJson(req)) as any));
         return;
       }
       if (req.method === 'POST' && path === '/api/grn') {
+        requirePerm('GRN', 'CREATE');
         reply(201, svc.createMaterialInwardGrn(session, (await readJson(req)) as any));
         return;
       }
       if (req.method === 'POST' && path === '/api/qc/decide') {
+        requirePerm('QC', 'APPROVE');
         reply(200, svc.recordQcDecision(session, (await readJson(req)) as any));
         return;
       }
       if (req.method === 'POST' && path === '/api/bills') {
+        requirePerm('BILL', 'CREATE');
         reply(201, svc.postPurchaseBill(session, (await readJson(req)) as any));
         return;
       }
       if (req.method === 'POST' && path === '/api/bills/freight') {
+        requirePerm('BILL', 'CREATE');
         reply(200, svc.applyFreightLandedCost(session, (await readJson(req)) as any));
         return;
       }
 
       // Job Work & Production
       if (req.method === 'POST' && path === '/api/job-work/dispatch') {
+        requirePerm('JOB_WORK', 'CREATE');
         reply(201, svc.dispatchJobWork(session, (await readJson(req)) as any));
         return;
       }
       if (req.method === 'POST' && path === '/api/job-work/receive') {
+        requirePerm('JOB_WORK', 'CREATE');
         reply(200, svc.receiveJobWorkReturn(session, (await readJson(req)) as any));
         return;
       }
       if (req.method === 'POST' && path === '/api/production/output') {
+        requirePerm('PRODUCTION', 'CREATE');
         reply(201, svc.recordProductionOutput(session, (await readJson(req)) as any));
         return;
       }
 
       // Sales Invoices & PDF Preview
       if (req.method === 'POST' && path === '/api/invoices') {
+        requirePerm('INVOICE', 'CREATE');
         reply(201, svc.createTaxInvoice(session, (await readJson(req)) as any));
         return;
       }
       if (req.method === 'POST' && path.startsWith('/api/invoices/') && path.endsWith('/amend')) {
+        requirePerm('INVOICE', 'AMEND');
         const id = path.split('/')[3]!;
         reply(200, svc.attemptInvoiceAmendment(session, id));
         return;
@@ -441,23 +530,28 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
 
       // Accounting, Consolidation, Backup, DPDP, Audit
       if (req.method === 'GET' && path === '/api/statements') {
+        requirePerm('ACCOUNTS', 'VIEW');
         reply(200, svc.getFinancialStatements(session));
         return;
       }
       if (req.method === 'GET' && path === '/api/consolidation') {
+        requirePerm('ACCOUNTS', 'VIEW');
         reply(200, svc.getConsolidatedTenantSummary(session.tenantId));
         return;
       }
       if (req.method === 'POST' && path === '/api/backup/export') {
+        requirePerm('COMPANY', 'EXPORT');
         reply(200, svc.exportCompanyBackup(session));
         return;
       }
       if (req.method === 'POST' && path === '/api/dpdp/anonymize') {
+        requirePerm('COMPANY', 'AMEND');
         const body = await readJson(req);
         reply(200, svc.anonymizePartyPii(session, String(body['partyId'] ?? '')));
         return;
       }
       if (req.method === 'GET' && path === '/api/audit') {
+        requirePerm('AUDIT', 'VIEW');
         reply(200, { integrity: db.audit.verifyIntegrity(), events: db.audit.queryByCompany(session.tenantId, session.activeCompanyId) });
         return;
       }
@@ -561,7 +655,8 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
       if (err instanceof ErpError) {
         sendJson(res, err.status, { error: err.code, message: err.message });
       } else {
-        sendJson(res, 500, { error: 'INTERNAL_ERROR', message: (err as Error).message });
+        console.error(JSON.stringify({ level: 'error', service: 'tenant-api', path, msg: (err as Error).message }));
+        sendJson(res, 500, { error: 'INTERNAL_ERROR', message: IS_PROD ? 'An unexpected error occurred.' : (err as Error).message });
       }
     }
   });
@@ -574,6 +669,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const port = Number(process.env['PORT'] ?? 4000);
   const { server } = createTenantApiServer();
   server.listen(port, () => {
-    console.log(`Tenant ERP API running at http://localhost:${port}`);
+    console.log(JSON.stringify({ level: 'info', service: 'tenant-api', port, env: process.env['NODE_ENV'] ?? 'development' }));
   });
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+    process.on(sig, () => server.close(() => process.exit(0)));
+  }
 }
