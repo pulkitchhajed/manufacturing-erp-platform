@@ -31,6 +31,8 @@ function navigate(tab) {
   renderApp();
 }
 
+let showMoreMenu = false;
+
 function renderApp() {
   const root = document.getElementById('root');
   if (!state.data) {
@@ -40,12 +42,18 @@ function renderApp() {
   const active = state.data.companies.find((c) => c.id === state.data.activeCompanyId) || state.data.companies[0];
   const tab = currentTab();
   const savedMenu = active?.policies?.menuConfig;
-  const menuList = Array.isArray(savedMenu) && savedMenu.length > 0
+  const hasCustom = Array.isArray(savedMenu) && savedMenu.length > 0;
+  const menuList = hasCustom
     ? [...savedMenu, ...DEFAULT_MENU.filter((d) => !savedMenu.some((s) => s.key === d.key))]
     : DEFAULT_MENU;
-  const visibleLinks = menuList
-    .filter((m) => m.visible && ROUTES[m.key])
+  const coreKeys = new Set(DEFAULT_MENU.filter((m) => m.group === 'core').map((m) => m.key));
+  const coreLinks = menuList
+    .filter((m) => m.visible && ROUTES[m.key] && (hasCustom || coreKeys.has(m.key)))
     .map((m) => `<a data-nav="${m.key}" class="${m.key === 'flow' ? 'fd ' : ''}${tab === m.key ? 'on' : ''}">${esc(m.label)}</a>`)
+    .join('');
+  const moreLinks = hasCustom ? '' : menuList
+    .filter((m) => m.visible && ROUTES[m.key] && !coreKeys.has(m.key))
+    .map((m) => `<a data-nav="${m.key}" class="${tab === m.key ? 'on' : ''}">${esc(m.label)}</a>`)
     .join('');
 
   root.innerHTML = `
@@ -56,13 +64,17 @@ function renderApp() {
           <div class="sm mu">Code: ${esc(active.companyCode)}</div>
           <select id="co-sw">${state.data.companies.map((c) => `<option value="${c.id}" ${c.id === state.data.activeCompanyId ? 'selected' : ''}>${esc(c.legalName)}</option>`).join('')}</select>
         </div>
-        ${visibleLinks}
+        ${coreLinks}
+        ${moreLinks ? `<button class="sb-more" id="more-tog">${showMoreMenu ? 'Less tools ▴' : 'More tools ▾'}</button>${showMoreMenu ? moreLinks : ''}` : ''}
         <div class="sp"></div>
         <div class="sm mu" style="padding:8px 10px">${esc(state.data.user.fullName)}<br/>${esc(state.data.user.roleName)}</div>
         <a id="logout-btn">Sign out</a>
       </aside>
       <main class="mn" id="pane"></main>
     </div>`;
+
+  const moreBtn = root.querySelector('#more-tog');
+  if (moreBtn) moreBtn.onclick = () => { showMoreMenu = !showMoreMenu; renderApp(); };
 
   root.querySelector('#co-sw').onchange = async (e) => {
     await api('/api/companies/switch', { method: 'POST', body: { companyId: e.target.value } });

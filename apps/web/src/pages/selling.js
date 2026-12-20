@@ -5,13 +5,13 @@ export function renderSelling(pane) {
   const box = state.data.items.find((i) => i.sku === 'FG-BX-L') || state.data.items[0];
   const custs = state.data.parties.filter((p) => p.partyType === 'CUSTOMER' || p.partyType === 'BOTH');
   if (!box || custs.length === 0) {
-    pane.innerHTML = `<div class="hd"><div><h1>Production &amp; Sales</h1></div></div><div class="pn empty">Add at least one <b>Item</b> and one <b>CUSTOMER</b> party under <b>Masters &amp; UoM</b> first.</div>`;
+    pane.innerHTML = `<div class="hd"><div><h1>Make &amp; sell</h1></div></div><div class="pn empty">First add at least one <b>Item</b> and one <b>Customer</b> in <b>Items &amp; contacts</b>.</div>`;
     return;
   }
   const docs = state.data.documents.filter((d) => ['SALES_ORDER', 'TAX_INVOICE', 'CREDIT_NOTE', 'DEBIT_NOTE'].includes(d.docType));
 
   pane.innerHTML = `
-    <div class="hd"><div><h1>Production &amp; Sales (GST Rule 46 / IRN)</h1><p class="mu">Reconciled BOM: ₹354.00/box · Abnormal loss booked separately · wa.me WhatsApp share</p></div></div>
+    <div class="hd"><div><h1>Make &amp; sell</h1><p class="mu">Record finished goods, take customer orders, create GST bills, and share on WhatsApp.</p></div></div>
     <div class="g c2">
       <div class="pn g"><h3>Record Production Output</h3>
         <p class="sm mu">Std: 80 kg steel · 2% normal loss (1.6 kg) · Actual 82 kg → <b>0.4 kg Abnormal Loss = ₹42.04</b></p>

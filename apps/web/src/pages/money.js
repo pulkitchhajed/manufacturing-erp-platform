@@ -7,7 +7,7 @@ export async function renderMoney(pane) {
   const cons = await api('/api/consolidation/eliminated?elim=0');
 
   pane.innerHTML = `
-    <div class="hd"><div><h1>Money, Ledgers, Ageing &amp; Consolidation</h1><p class="mu">Dynamic MSME Sec 43B(h) ageing · Balanced manual vouchers · Multi-entity consolidation</p></div></div>
+    <div class="hd"><div><h1>Money</h1><p class="mu">See who owes you, who you owe, party statements, profit &amp; loss, and manual entries.</p></div></div>
     <div class="g c2">
       <div class="pn"><h3>Profit &amp; Loss</h3>
         <table><tbody>

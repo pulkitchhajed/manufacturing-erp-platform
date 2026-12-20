@@ -5,7 +5,7 @@ export async function renderReports(pane) {
   const tpl = await api('/api/templates/pdf');
   pane.innerHTML = `
     <div class="hd">
-      <div><h1>PDF Designer, Report Builder &amp; Tally Import</h1><p class="mu">Single template engine · Report field dependency guard · Dry-run + Commit import</p></div>
+      <div><h1>Bills, reports &amp; import</h1><p class="mu">Change how your bills look, download CSV reports, or bring items from Tally or Excel.</p></div>
       <a class="btn" target="_blank" href="/api/labels/a4-grid?cols=3">Printable A4 QR Grid</a>
     </div>
     <div class="g c2">

@@ -14,7 +14,7 @@ export async function renderSettings(pane) {
 
   pane.innerHTML = `
     <div class="hd">
-      <div><h1>Company Profile, Policies, Backup &amp; Audit Log</h1><p class="mu">Companies Act Rule 3(1) Edit Log: <span class="tg ok">${audit.integrity.intact ? `INTACT (${audit.integrity.count} events)` : 'BROKEN'}</span></p></div>
+      <div><h1>Settings</h1><p class="mu">Logo, company rules, tax settings, backup download, and history log: <span class="tg ok">${audit.integrity.intact ? `Safe (${audit.integrity.count})` : 'Check'}</span></p></div>
       <button class="btn p" id="st-bak">Export Company Backup</button>
     </div>
     <div class="g c2">

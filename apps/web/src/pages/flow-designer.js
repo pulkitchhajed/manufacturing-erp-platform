@@ -2,19 +2,19 @@ import { state, api, reloadBootstrap } from '../api.js';
 import { esc, toast } from '../components/ui.js';
 
 export const DEFAULT_MENU = [
-  { key: 'home', label: 'Home', visible: true },
-  { key: 'flow', label: 'Design your flow', visible: true },
-  { key: 'masters', label: 'Items & parties', visible: true },
-  { key: 'buying', label: 'Purchase', visible: true },
-  { key: 'stock', label: 'Stock & tracking', visible: true },
-  { key: 'jobwork', label: 'Outside work', visible: true },
-  { key: 'selling', label: 'Production & sales', visible: true },
-  { key: 'money', label: 'Money & accounts', visible: true },
-  { key: 'depth', label: 'Assets & bank', visible: true },
-  { key: 'reports', label: 'PDFs & reports', visible: true },
-  { key: 'setup', label: 'Add new company', visible: true },
-  { key: 'team', label: 'Team & roles', visible: true },
-  { key: 'settings', label: 'Settings', visible: true },
+  { key: 'home', label: 'Home', visible: true, group: 'core' },
+  { key: 'flow', label: 'Design your flow', visible: true, group: 'core' },
+  { key: 'masters', label: 'Items & contacts', visible: true, group: 'core' },
+  { key: 'buying', label: 'Buy', visible: true, group: 'core' },
+  { key: 'stock', label: 'Stock', visible: true, group: 'core' },
+  { key: 'jobwork', label: 'Send out', visible: true, group: 'core' },
+  { key: 'selling', label: 'Make & sell', visible: true, group: 'core' },
+  { key: 'money', label: 'Money', visible: true, group: 'core' },
+  { key: 'team', label: 'Team', visible: true, group: 'core' },
+  { key: 'settings', label: 'Settings', visible: true, group: 'core' },
+  { key: 'depth', label: 'Assets & bank', visible: true, group: 'more' },
+  { key: 'reports', label: 'Bills & reports', visible: true, group: 'more' },
+  { key: 'setup', label: 'Add company', visible: true, group: 'more' },
 ];
 
 const STEP_TYPES = [
@@ -92,8 +92,9 @@ function rebuildLinearEdges(f) {
   if (f.nodes[0]) f.entryNodeId = f.nodes[0].id;
 }
 
-let activeSubTab = 'flow';
+let activeSubTab = 'gallery';
 let draftMenu = null;
+let walkIdx = 0;
 
 function getCompanyMenu() {
   const active = state.data.companies.find((c) => c.id === state.data.activeCompanyId);
@@ -119,9 +120,22 @@ function renderFieldPreviewInput(field) {
 export function renderFlowDesigner(pane, navigate) {
   const tabsHtml = `
     <div class="tabs">
-      <button class="${activeSubTab === 'flow' ? 'on' : ''}" id="tab-fd-flow">1. Design your steps &amp; screens</button>
-      <button class="${activeSubTab === 'menu' ? 'on' : ''}" id="tab-fd-menu">2. Customize your menu bar</button>
+      <button class="${activeSubTab === 'gallery' ? 'on' : ''}" id="tab-fd-gallery">See all pages</button>
+      <button class="${activeSubTab === 'flow' ? 'on' : ''}" id="tab-fd-flow">Edit a step &amp; fields</button>
+      <button class="${activeSubTab === 'walk' ? 'on' : ''}" id="tab-fd-walk">Try as staff</button>
+      <button class="${activeSubTab === 'menu' ? 'on' : ''}" id="tab-fd-menu">Change menu bar</button>
     </div>`;
+
+  const bindTabs = () => {
+    const g = pane.querySelector('#tab-fd-gallery');
+    const fl = pane.querySelector('#tab-fd-flow');
+    const w = pane.querySelector('#tab-fd-walk');
+    const m = pane.querySelector('#tab-fd-menu');
+    if (g) g.onclick = () => { activeSubTab = 'gallery'; renderFlowDesigner(pane, navigate); };
+    if (fl) fl.onclick = () => { activeSubTab = 'flow'; renderFlowDesigner(pane, navigate); };
+    if (w) w.onclick = () => { activeSubTab = 'walk'; walkIdx = 0; renderFlowDesigner(pane, navigate); };
+    if (m) m.onclick = () => { activeSubTab = 'menu'; draftMenu = getCompanyMenu(); renderFlowDesigner(pane, navigate); };
+  };
 
   if (activeSubTab === 'menu') {
     if (!draftMenu) draftMenu = getCompanyMenu();
@@ -146,8 +160,7 @@ export function renderFlowDesigner(pane, navigate) {
         <p class="sm mu">Saved directly for this company. Every team member immediately sees your clean custom menu.</p>
       </div>`;
 
-    pane.querySelector('#tab-fd-flow').onclick = () => { activeSubTab = 'flow'; renderFlowDesigner(pane, navigate); };
-    pane.querySelector('#tab-fd-menu').onclick = () => { activeSubTab = 'menu'; renderFlowDesigner(pane, navigate); };
+    bindTabs();
     pane.querySelectorAll('[data-mvis]').forEach((el) => { el.onchange = () => { draftMenu[+el.dataset.mvis].visible = el.checked; renderFlowDesigner(pane, navigate); }; });
     pane.querySelectorAll('[data-mlbl]').forEach((el) => { el.oninput = () => { draftMenu[+el.dataset.mlbl].label = el.value; }; });
     pane.querySelectorAll('[data-mup]').forEach((el) => { el.onclick = () => { const i = +el.dataset.mup; if (i > 0) { const [x] = draftMenu.splice(i, 1); draftMenu.splice(i - 1, 0, x); renderFlowDesigner(pane, navigate); } }; });
@@ -177,8 +190,7 @@ export function renderFlowDesigner(pane, navigate) {
           <button class="btn" id="fd-new-blank">Blank (Start with 1 step)</button>
         </div>
       </div>`;
-    pane.querySelector('#tab-fd-flow').onclick = () => { activeSubTab = 'flow'; renderFlowDesigner(pane, navigate); };
-    pane.querySelector('#tab-fd-menu').onclick = () => { activeSubTab = 'menu'; draftMenu = getCompanyMenu(); renderFlowDesigner(pane, navigate); };
+    bindTabs();
     pane.querySelector('#fd-new-hyb').onclick = () => {
       state.draftFlow = {
         schemaVersion: 2, docType: 'PRODUCTION_ROUTING', entryNodeId: 's1',
@@ -216,6 +228,105 @@ export function renderFlowDesigner(pane, navigate) {
   const sel = f.nodes[state.selNodeIdx] || f.nodes[0];
   const selFields = sel ? normalizeFields(sel) : [];
   const versions = [...state.data.flows].sort((a, b) => b.versionNumber - a.versionNumber);
+
+  // MODE A: SEE ALL PAGES AT ONCE (Visual Preview Gallery!)
+  if (activeSubTab === 'gallery') {
+    pane.innerHTML = `
+      <div class="hd">
+        <div>
+          <h1>Preview every page in your flow</h1>
+          <p class="mu">See what every single step looks like side by side. Click any page to edit its title, role, QR rule, or fields.</p>
+        </div>
+        <div class="row">
+          <button class="btn" id="gal-add">+ Add a page</button>
+          <button class="btn p" id="gal-pub">Save &amp; publish</button>
+        </div>
+      </div>
+      ${tabsHtml}
+      <div class="helper-bar">
+        <span><b>Tip:</b> Click any page card below to customize it, or click <b>Try as staff</b> to walk through the whole flow step by step.</span>
+        <button class="btn sm p" id="gal-walk">Try as staff →</button>
+      </div>
+      <div class="flow-gallery">
+        ${f.nodes.map((n, i) => {
+          const flds = normalizeFields(n);
+          return `
+            <div class="mini-page ${i === state.selNodeIdx ? 'sel' : ''}" data-open="${i}">
+              <div class="mp-top"><span><b>Page ${i + 1}</b> · ${esc(friendlyStepType(n.type))}</span><span>${n.qrPolicy && n.qrPolicy !== 'NONE' ? 'QR' : ''}</span></div>
+              <div class="mp-body">
+                <b style="font-size:15px">${esc(n.label)}</b>
+                <span class="sm mu">Done by: ${esc(n.roleRef || 'Anyone')}</span>
+                ${n.qrPolicy && n.qrPolicy !== 'NONE' ? '<div class="mp-inp" style="background:var(--pri-soft);color:var(--pri-ink);border-color:#b7d7c3">📷 Scan QR &amp; type qty</div>' : ''}
+                ${flds.slice(0, 4).map((fld) => `<div class="mp-inp">${esc(fld.label)}${fld.required ? ' *' : ''}</div>`).join('')}
+                ${flds.length > 4 ? `<span class="sm mu">+ ${flds.length - 4} more field(s)</span>` : ''}
+                ${flds.length === 0 ? '<div class="mp-inp" style="border-style:dashed">No fields yet — click to add</div>' : ''}
+                <div style="margin-top:auto;padding-top:8px;display:flex;justify-content:space-between;align-items:center">
+                  <span class="sm mu">${i < f.nodes.length - 1 ? 'Next → Page ' + (i + 2) : 'Final page ✓'}</span>
+                  <span class="tg ok">Edit</span>
+                </div>
+              </div>
+            </div>`;
+        }).join('')}
+      </div>
+      <div id="fd-out"></div>`;
+    bindTabs();
+    pane.querySelector('#gal-walk').onclick = () => { activeSubTab = 'walk'; walkIdx = 0; renderFlowDesigner(pane, navigate); };
+    pane.querySelector('#gal-add').onclick = () => {
+      pushUndo();
+      f.nodes.push({ id: 'n_' + Date.now().toString(36), type: 'CUSTOM_STEP', label: 'New page', roleRef: 'Store Keeper', qrPolicy: 'NONE', customFields: [], fieldDefs: [{ key: 'notes', label: 'Notes', type: 'text', required: false }] });
+      rebuildLinearEdges(f);
+      state.selNodeIdx = f.nodes.length - 1;
+      activeSubTab = 'flow';
+      renderFlowDesigner(pane, navigate);
+    };
+    pane.querySelector('#gal-pub').onclick = async () => {
+      try {
+        const live = state.data.flows[0];
+        const res = await api('/api/flows/publish', { method: 'POST', body: { docType: live?.docType || f.docType || 'PRODUCTION_ROUTING', name: live?.name || 'My Company Flow', graph: f } });
+        toast(`Saved & published version ${res.flow.versionNumber}!`);
+        await reloadBootstrap(); renderFlowDesigner(pane, navigate);
+      } catch (e) { toast(e.message, true); }
+    };
+    pane.querySelectorAll('[data-open]').forEach((el) => {
+      el.onclick = () => { state.selNodeIdx = Number(el.dataset.open); activeSubTab = 'flow'; renderFlowDesigner(pane, navigate); };
+    });
+    return;
+  }
+
+  // MODE B: TRY AS STAFF (Click-through walkthrough!)
+  if (activeSubTab === 'walk') {
+    const cur = f.nodes[walkIdx] || f.nodes[0];
+    const flds = normalizeFields(cur);
+    pane.innerHTML = `
+      <div class="hd">
+        <div><h1>Try your flow as a staff member</h1><p class="mu">Step through every page exactly the way your team will see it.</p></div>
+        <button class="btn" id="wk-edit">Edit this page</button>
+      </div>
+      ${tabsHtml}
+      <div class="preview-frame" style="max-width:700px">
+        <div class="pv-bar"><span><b>Page ${walkIdx + 1} of ${f.nodes.length}</b></span><span>Filled by: ${esc(cur.roleRef || 'Anyone')}</span></div>
+        <div class="pv-body">
+          <div class="sm mu">${esc(friendlyStepType(cur.type))}</div>
+          <h2 style="font-size:23px">${esc(cur.label)}</h2>
+          ${cur.qrPolicy && cur.qrPolicy !== 'NONE' ? `<div class="pv-qr"><span><b>QR Check:</b> ${esc(QR_OPTIONS.find((q) => q.value === cur.qrPolicy)?.label || '')}</span><span class="tg" style="background:#fff;color:var(--pri-ink)">[ Scan QR ]</span></div>` : ''}
+          <div class="g c2">${flds.length ? flds.map((fld) => `<div class="pv-field"><span style="font-size:12px;font-weight:600">${esc(fld.label)}${fld.required ? ' <span style="color:var(--err)">*</span>' : ''}</span>${renderFieldPreviewInput(fld)}</div>`).join('') : '<div class="empty">No fields on this page yet.</div>'}</div>
+          <div class="between" style="border-top:1px solid var(--line);padding-top:14px">
+            <button class="btn" id="wk-prev" ${walkIdx === 0 ? 'disabled' : ''}>← Previous page</button>
+            ${walkIdx < f.nodes.length - 1
+              ? '<button class="btn p" id="wk-next">Complete &amp; go to next page →</button>'
+              : '<button class="btn p" id="wk-done">Finish walkthrough ✓</button>'}
+          </div>
+        </div>
+      </div>`;
+    bindTabs();
+    pane.querySelector('#wk-edit').onclick = () => { state.selNodeIdx = walkIdx; activeSubTab = 'flow'; renderFlowDesigner(pane, navigate); };
+    pane.querySelector('#wk-prev').onclick = () => { walkIdx = Math.max(0, walkIdx - 1); renderFlowDesigner(pane, navigate); };
+    const nx = pane.querySelector('#wk-next');
+    if (nx) nx.onclick = () => { walkIdx++; renderFlowDesigner(pane, navigate); };
+    const dn = pane.querySelector('#wk-done');
+    if (dn) dn.onclick = () => { toast('Walkthrough complete! Click "Save & publish" when ready.'); activeSubTab = 'gallery'; renderFlowDesigner(pane, navigate); };
+    return;
+  }
 
   pane.innerHTML = `
     <div class="hd">
@@ -325,8 +436,7 @@ export function renderFlowDesigner(pane, navigate) {
       <tbody>${versions.map((v) => `<tr><td>v${v.versionNumber}</td><td>${esc(v.name)}</td><td><span class="tg ${v.status === 'LIVE' ? 'ok' : ''}">${v.status === 'LIVE' ? 'Active' : 'Older'}</span></td><td>${v.status !== 'LIVE' ? `<button class="btn sm" data-revert="${v.id}">Restore v${v.versionNumber}</button>` : '—'}</td></tr>`).join('')}</tbody></table>
     </div>` : ''}`;
 
-  pane.querySelector('#tab-fd-flow').onclick = () => { activeSubTab = 'flow'; renderFlowDesigner(pane, navigate); };
-  pane.querySelector('#tab-fd-menu').onclick = () => { activeSubTab = 'menu'; draftMenu = getCompanyMenu(); renderFlowDesigner(pane, navigate); };
+  bindTabs();
 
   pane.querySelectorAll('[data-add]').forEach((b) => {
     const type = b.dataset.add;

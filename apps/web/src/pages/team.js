@@ -5,7 +5,7 @@ export async function renderTeam(pane) {
   const [users, sessions] = await Promise.all([api('/api/users'), api('/api/auth/sessions')]);
   pane.innerHTML = `
     <div class="hd">
-      <div><h1>Team, External CA &amp; Active Sessions</h1><p class="mu">Unlimited seats at free launch · Unique name/email per company · Immutable Tenant Owner</p></div>
+      <div><h1>Team</h1><p class="mu">Add people or your CA, choose what each person can see, and manage active logins.</p></div>
       <button class="btn p" id="tm-add">+ Add User / External CA</button>
     </div>
     <div class="pn"><h3>Users &amp; Permissions</h3><div id="tm-users"></div></div>

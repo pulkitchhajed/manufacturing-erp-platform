@@ -6,14 +6,14 @@ export function renderBuying(pane) {
   const items = state.data.items;
   const sups = state.data.parties.filter((p) => p.partyType === 'SUPPLIER' || p.partyType === 'BOTH');
   if (items.length === 0 || sups.length === 0) {
-    pane.innerHTML = `<div class="hd"><div><h1>Buying &amp; Mandatory QR Gate</h1></div></div><div class="pn empty">Add at least one <b>Item</b> and one <b>SUPPLIER</b> party under <b>Masters &amp; UoM</b> first.</div>`;
+    pane.innerHTML = `<div class="hd"><div><h1>Buy materials</h1></div></div><div class="pn empty">First add at least one <b>Item</b> and one <b>Supplier</b> in <b>Items &amp; contacts</b>.</div>`;
     return;
   }
   const pos = state.data.documents.filter((d) => ['PURCHASE_ORDER', 'GRN', 'PURCHASE_BILL'].includes(d.docType));
 
   pane.innerHTML = `
     <div class="hd">
-      <div><h1>Buying &amp; Mandatory QR Gate</h1><p class="mu">PO → GRN (QC_HOLD/GRNI + Signed QR/ZPL) → Partial QC (QR + Typed Qty) → 3-Way Bill (GST 16(2)(b)) → Landed Cost</p></div>
+      <div><h1>Buy materials</h1><p class="mu">Order from a supplier, receive items with QR, check quality, and save the bill.</p></div>
       <a class="btn" target="_blank" href="/api/labels/a4-grid?cols=3">Print A4 QR Sheet</a>
     </div>
     <div class="g c2">

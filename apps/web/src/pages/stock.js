@@ -9,7 +9,7 @@ export function renderStock(pane) {
 
   pane.innerHTML = `
     <div class="hd">
-      <div><h1>Stock, Bin Transfers &amp; Batch Genealogy</h1><p class="mu">QR-verified transfers · Backward/forward batch traceability · Remnant split labels</p></div>
+      <div><h1>Stock</h1><p class="mu">See what is in your stores, move items between shelves, count with QR, or trace any batch.</p></div>
       <div class="row">
         <a class="btn" target="_blank" href="/api/labels/a4-grid?cols=3">A4 QR Grid</a>
         <button class="btn" id="st-count">Blind Stock Count (QR)</button>

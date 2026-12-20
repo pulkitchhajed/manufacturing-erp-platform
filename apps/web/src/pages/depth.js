@@ -4,7 +4,7 @@ import { esc, fmtInr, toast } from '../components/ui.js';
 export async function renderDepth(pane) {
   const [assets, budgets, alerts] = await Promise.all([api('/api/fixed-assets'), api('/api/budgets'), api('/api/alerts')]);
   pane.innerHTML = `
-    <div class="hd"><div><h1>Fixed Assets, Budgets &amp; Bank Recon</h1><p class="mu">Schedule II SLM/WDV + IT Act 180-day half-year rule · Cost centres · CSV bank matcher</p></div></div>
+    <div class="hd"><div><h1>Assets, budgets &amp; bank</h1><p class="mu">Track machines &amp; depreciation, spending limits, and match bank statements.</p></div></div>
     <div class="g c2">
       <div class="pn g"><h3>Fixed Assets (${assets.length})</h3>
         <div class="g c2"><div><label>Name</label><input id="fa-name" value="Hydraulic Press"/></div><div><label>Cost (₹)</label><input id="fa-cost" type="number" value="100000"/></div></div>

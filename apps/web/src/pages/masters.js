@@ -6,7 +6,7 @@ let sub = 'items';
 export function renderMasters(pane) {
   pane.innerHTML = `
     <div class="hd">
-      <div><h1>Masters &amp; Universal UoM</h1><p class="mu">Items (Dual-UoM), Parties (MSME Sec 43B(h)), ${state.data.uoms.length} Units &amp; Bin QR Locations</p></div>
+      <div><h1>Items &amp; contacts</h1><p class="mu">Add everything you buy, make, or sell — plus suppliers, customers, and outside vendors.</p></div>
       <div class="row">
         <button class="btn p" id="m-add-item">+ Item</button>
         <button class="btn p" id="m-add-party">+ Party</button>

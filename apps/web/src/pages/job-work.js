@@ -6,11 +6,11 @@ export function renderJobWork(pane) {
   const steel = state.data.items.find((i) => i.sku === 'RM-ST-12') || state.data.items[0];
   const jws = state.data.parties.filter((p) => p.partyType === 'JOB_WORKER' || p.partyType === 'BOTH');
   if (!steel || jws.length === 0) {
-    pane.innerHTML = `<div class="hd"><div><h1>Outsourced / Job Work (ITC-04)</h1></div></div><div class="pn empty">Add at least one <b>Item</b> and one <b>JOB_WORKER</b> party under <b>Masters &amp; UoM</b> first.</div>`;
+    pane.innerHTML = `<div class="hd"><div><h1>Work done outside</h1></div></div><div class="pn empty">First add at least one <b>Item</b> and one <b>Job worker</b> vendor in <b>Items &amp; contacts</b>.</div>`;
     return;
   }
   pane.innerHTML = `
-    <div class="hd"><div><h1>Outsourced / Job Work (ITC-04)</h1><p class="mu">All 5 subcontracting patterns · Printed outward Challan QR · Cost capitalization + TDS 194C</p></div></div>
+    <div class="hd"><div><h1>Work done outside</h1><p class="mu">Track material sent to outside vendors and confirm with the printed challan QR when it returns.</p></div></div>
     <div class="g c2">
       <div class="pn g"><h3>Dispatch to Job Worker</h3>
         <div><label>Pattern</label><select id="jw-pat"><option>STANDARD_OUT_RETURN</option><option>VENDOR_TO_VENDOR</option><option>OVERFLOW_SPLIT</option><option>VENDOR_SUPPLIED_MATL</option><option>SCRAP_RETAINED_OR_SOLD</option></select></div>
