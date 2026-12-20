@@ -10,3 +10,4 @@ Thumbs.db
 coverage/
 tmp/
 .qodo/
+.local-dev-state.json
