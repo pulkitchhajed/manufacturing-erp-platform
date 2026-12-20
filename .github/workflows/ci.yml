@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-db-smoke:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: erp_ci
+          POSTGRES_USER: erp_owner
+          POSTGRES_PASSWORD: erp_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U erp_owner -d erp_ci"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run all unit & E2E tests
+        run: npm run test:all
+
+      - name: Apply PostgreSQL 16 migrations & seed (Dual-RLS smoke check)
+        env:
+          PGPASSWORD: erp_ci_password
+        run: |
+          psql -h 127.0.0.1 -U erp_owner -d erp_ci -v ON_ERROR_STOP=1 -f db/migrations/001_core_platform_and_rls.sql
+          psql -h 127.0.0.1 -U erp_owner -d erp_ci -v ON_ERROR_STOP=1 -f db/migrations/002_flow_qr_ledgers_and_audit.sql
+          psql -h 127.0.0.1 -U erp_owner -d erp_ci -v ON_ERROR_STOP=1 -f db/seed/001_uom_seed.sql
+          psql -h 127.0.0.1 -U erp_owner -d erp_ci -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM uom_master;"

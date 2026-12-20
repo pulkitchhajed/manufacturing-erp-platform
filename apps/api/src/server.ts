@@ -1,0 +1,465 @@
+import http from 'node:http';
+import { readFileSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { stripHiddenFields, type SessionRecord } from '../../../packages/platform-core/src/index.ts';
+import { createSeededDatabase, type ErpDatabase } from './db.ts';
+import { ErpError, ErpService } from './erp-service.ts';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const WEB_DIR = join(__dirname, '..', '..', 'web');
+
+async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const ch of req) chunks.push(ch as Buffer);
+  if (chunks.length === 0) return {};
+  const raw = Buffer.concat(chunks).toString('utf8');
+  return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+}
+
+function parseCookies(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return out;
+}
+
+function sendJson(res: http.ServerResponse, status: number, body: unknown, extraHeaders: Record<string, string> = {}): void {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'X-Content-Type-Options': 'nosniff',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Company-Id',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    ...extraHeaders,
+  });
+  res.end(JSON.stringify(body));
+}
+
+function buildOpenApiSpec() {
+  return {
+    openapi: '3.1.0',
+    info: { title: 'Manufacturing ERP Tenant API', version: '4.0.0' },
+    paths: {
+      '/health': { get: { summary: 'Health check' } },
+      '/api/auth/login': { post: { summary: 'Email + password login (Web cookie or Mobile JWT/refresh)' } },
+      '/api/auth/forgot-password': { post: { summary: 'Self-service password reset request' } },
+      '/api/auth/reset-password': { post: { summary: 'Reset password with single-use token' } },
+      '/api/companies': { get: { summary: 'List accessible legal entities' }, post: { summary: 'Create company with auto company_code' } },
+      '/api/companies/switch': { post: { summary: 'Switch active company context' } },
+      '/api/companies/logo-svg': { post: { summary: 'Upload sanitized SVG logo (XSS/SSRF protected)' } },
+      '/api/uoms': { get: { summary: 'List 29 pre-seeded + custom UoMs' } },
+      '/api/items': { get: { summary: 'List items (field-masked per role)' } },
+      '/api/parties': { get: { summary: 'List suppliers, customers, job workers, transporters' } },
+      '/api/flows': { get: { summary: 'List DAG flow versions' } },
+      '/api/flows/publish': { post: { summary: 'Validate & publish immutable DAG flow version' } },
+      '/api/flows/simulate': { post: { summary: 'Sandbox dry-run simulator' } },
+      '/api/po': { post: { summary: 'Create Purchase Order' } },
+      '/api/grn': { post: { summary: 'Create Material Inward GRN (to QC_HOLD + mint QR/ZPL/TSPL)' } },
+      '/api/qc/decide': { post: { summary: 'Partial QC accept/reject (mandatory QR + typed qty)' } },
+      '/api/bills': { post: { summary: 'Post 3-way matched Purchase Bill (GST 16(2)(b) + TDS)' } },
+      '/api/bills/freight': { post: { summary: 'Capitalize transporter freight + GTA RCM 5%' } },
+      '/api/job-work/dispatch': { post: { summary: 'Dispatch Job Work Challan (all 5 patterns + ITC-04 + QR)' } },
+      '/api/job-work/receive': { post: { summary: 'Receive Job Work return (scan printed challan QR)' } },
+      '/api/production/output': { post: { summary: 'Record output + abnormal loss' } },
+      '/api/invoices': { post: { summary: 'Post Rule 46 GST Tax Invoice + IRN/QR + wa.me share' } },
+      '/api/invoices/{id}/amend': { post: { summary: 'Check 24h IRN amendment lock' } },
+      '/api/invoices/{id}/pdf-preview': { get: { summary: 'HTML/PDF single-template preview' } },
+      '/api/statements': { get: { summary: 'Trial Balance, P&L & invariant checks' } },
+      '/api/consolidation': { get: { summary: 'Multi-entity consolidated P&L' } },
+      '/api/backup/export': { post: { summary: 'Logical per-company checksummed archive export' } },
+      '/api/dpdp/anonymize': { post: { summary: 'DPDP PII anonymization (keeps 8-yr vouchers)' } },
+      '/api/audit': { get: { summary: 'Companies Act Rule 3(1) hash-chained Edit Log' } },
+      '/api/templates/pdf': { get: { summary: 'Get PDF template' }, post: { summary: 'Save PDF template config' } },
+      '/api/labels/a4-grid': { get: { summary: 'Printable A4 QR sticker grid HTML' } },
+      '/api/fixed-assets': { get: { summary: 'List fixed assets' }, post: { summary: 'Register fixed asset' } },
+      '/api/fixed-assets/{id}/depreciate': { post: { summary: 'Run Schedule II + IT Act 180-day depreciation' } },
+      '/api/budgets': { get: { summary: 'Budget vs actual report' }, post: { summary: 'Create cost-centre budget' } },
+      '/api/bank/reconcile': { post: { summary: 'Reconcile bank CSV statement' } },
+      '/api/import/dry-run': { post: { summary: 'Tally XML / CSV dry-run import validation' } },
+      '/api/consolidation/eliminated': { get: { summary: 'Inter-company eliminated consolidation' } },
+      '/api/alerts': { get: { summary: 'ITC-04 expiry & QC dwell-time alerts' } },
+      '/api/support-requests/{id}/approve': { post: { summary: 'Tenant Owner approves support access (max 2h)' } },
+      '/api/deletion-requests/{id}/approve': { post: { summary: 'Tenant Owner approves deletion (+ 7-day grace)' } },
+    },
+  };
+}
+
+export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) {
+  const svc = new ErpService(db);
+
+  const server = http.createServer(async (req, res) => {
+    if (req.method === 'OPTIONS') {
+      sendJson(res, 204, null);
+      return;
+    }
+
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const path = url.pathname;
+
+    try {
+      // Serve Tenant Web UI shell
+      if (req.method === 'GET' && (path === '/' || path === '/app')) {
+        const htmlPath = join(WEB_DIR, 'index.html');
+        if (existsSync(htmlPath)) {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(readFileSync(htmlPath, 'utf8'));
+          return;
+        }
+      }
+      if (req.method === 'GET' && path === '/health') {
+        sendJson(res, 200, { status: 'ok', service: 'tenant-api', auditIntegrity: db.audit.verifyIntegrity() });
+        return;
+      }
+      if (req.method === 'GET' && path === '/openapi.json') {
+        sendJson(res, 200, buildOpenApiSpec());
+        return;
+      }
+
+      // Public Auth Endpoints
+      if (req.method === 'POST' && path === '/api/auth/login') {
+        const body = await readJson(req);
+        const result = svc.login({
+          email: String(body['email'] ?? ''),
+          password: String(body['password'] ?? ''),
+          companyCode: body['companyCode'] ? String(body['companyCode']) : undefined,
+          clientType: body['clientType'] === 'MOBILE' ? 'MOBILE' : 'WEB',
+          deviceId: body['deviceId'] ? String(body['deviceId']) : undefined,
+          ip: req.socket.remoteAddress,
+        });
+        sendJson(
+          res,
+          200,
+          { token: result.rawToken, refreshToken: result.rawRefreshToken, activeCompanyId: result.session.activeCompanyId, user: result.user },
+          { 'Set-Cookie': `erp_sess=${encodeURIComponent(result.rawToken)}; HttpOnly; SameSite=Lax; Path=/` },
+        );
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/auth/forgot-password') {
+        const body = await readJson(req);
+        const token = svc.requestPasswordReset(String(body['email'] ?? ''));
+        sendJson(res, 200, { ok: true, message: 'If that email exists, a reset link was sent.', devResetToken: token?.resetToken });
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/auth/reset-password') {
+        const body = await readJson(req);
+        svc.resetPasswordWithToken(String(body['resetToken'] ?? ''), String(body['newPassword'] ?? ''));
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/auth/refresh') {
+        const body = await readJson(req);
+        const rotated = db.sessions.rotateRefreshToken(String(body['refreshToken'] ?? ''));
+        if (!rotated) throw new ErpError(401, 'INVALID_REFRESH', 'Invalid or revoked refresh token.');
+        sendJson(res, 200, { token: rotated.rawToken, refreshToken: rotated.rawRefreshToken });
+        return;
+      }
+
+      // Authenticate all remaining /api/* endpoints
+      const authHeader = req.headers['authorization'];
+      const cookies = parseCookies(req.headers['cookie']);
+      const rawToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : cookies['erp_sess'];
+      const session: SessionRecord | null = rawToken ? db.sessions.authenticate(rawToken) : null;
+      if (!session) throw new ErpError(401, 'UNAUTHORIZED', 'Authentication required.');
+
+      const reqCompanyId = req.headers['x-company-id'];
+      if (typeof reqCompanyId === 'string' && session.allowedCompanyIds.includes(reqCompanyId)) {
+        session.activeCompanyId = reqCompanyId;
+      }
+      const user = db.users.find((u) => u.id === session.userId);
+      const hidden = user?.hiddenFields ?? [];
+      const reply = (status: number, data: unknown) => sendJson(res, status, stripHiddenFields(data, hidden));
+
+      // Workspace & Auth Management
+      if (req.method === 'GET' && path === '/api/bootstrap') {
+        const companies = db.companies.filter((c) => session.allowedCompanyIds.includes(c.id));
+        reply(200, {
+          user: user ? { ...user, passwordHash: undefined } : null,
+          activeCompanyId: session.activeCompanyId,
+          companies,
+          uoms: db.allUoms(),
+          items: db.items.filter((i) => i.companyId === session.activeCompanyId),
+          parties: db.parties.filter((p) => p.companyId === session.activeCompanyId),
+          flows: db.flowVersions.filter((f) => f.companyId === session.activeCompanyId),
+          savedReports: db.savedReports.filter((r) => r.companyId === session.activeCompanyId),
+          labels: db.labels.filter((l) => l.companyId === session.activeCompanyId),
+          documents: db.documents.filter((d) => d.companyId === session.activeCompanyId),
+          jobWorkChallans: db.jobWorkChallans.filter((j) => j.companyId === session.activeCompanyId),
+          stockBalances: db.stockBalances.filter((s) => s.companyId === session.activeCompanyId),
+          stageMovements: db.stageMovements.filter((s) => s.companyId === session.activeCompanyId),
+          boms: db.boms.filter((b) => b.companyId === session.activeCompanyId),
+          statements: svc.getFinancialStatements(session),
+          supportRequests: db.supportRequests.filter((r) => r.tenantId === session.tenantId),
+          deletionRequests: db.deletionRequests.filter((r) => r.tenantId === session.tenantId),
+        });
+        return;
+      }
+
+      if (req.method === 'POST' && path === '/api/auth/logout') {
+        db.sessions.revokeById(session.id);
+        sendJson(res, 200, { ok: true }, { 'Set-Cookie': 'erp_sess=; HttpOnly; Max-Age=0; Path=/' });
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/companies') {
+        reply(200, db.companies.filter((c) => session.allowedCompanyIds.includes(c.id)));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/companies') {
+        const body = await readJson(req);
+        reply(201, svc.createCompanyEntity(session, body as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/companies/switch') {
+        const body = await readJson(req);
+        const cid = String(body['companyId'] ?? '');
+        if (!session.allowedCompanyIds.includes(cid)) throw new ErpError(403, 'COMPANY_ACCESS_DENIED', 'No access to that company.');
+        session.activeCompanyId = cid;
+        reply(200, { activeCompanyId: cid });
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/companies/logo-svg') {
+        const body = await readJson(req);
+        reply(200, svc.uploadCompanyLogoSvg(session, String(body['svg'] ?? '')));
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/users') {
+        reply(200, db.users.filter((u) => u.tenantId === session.tenantId).map((u) => ({ ...u, passwordHash: undefined })));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/users') {
+        const body = await readJson(req);
+        reply(201, svc.createCompanyUser(session, body as any));
+        return;
+      }
+      if (req.method === 'POST' && path.startsWith('/api/users/') && path.endsWith('/disable')) {
+        const id = path.split('/')[3]!;
+        reply(200, svc.disableUser(session, id));
+        return;
+      }
+
+      // Masters
+      if (req.method === 'GET' && path === '/api/uoms') {
+        reply(200, db.allUoms());
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/items') {
+        reply(200, db.items.filter((i) => i.companyId === session.activeCompanyId));
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/parties') {
+        reply(200, db.parties.filter((p) => p.companyId === session.activeCompanyId));
+        return;
+      }
+
+      // Flows
+      if (req.method === 'GET' && path === '/api/flows') {
+        reply(200, db.flowVersions.filter((f) => f.companyId === session.activeCompanyId));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/flows/publish') {
+        const body = await readJson(req);
+        reply(201, svc.publishFlow(session, body as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/flows/simulate') {
+        const body = await readJson(req);
+        reply(200, svc.simulateFlow(body['graph'] as any, (body['context'] as Record<string, unknown>) ?? {}));
+        return;
+      }
+
+      // Buying, QC, Landed Cost
+      if (req.method === 'POST' && path === '/api/po') {
+        reply(201, svc.createPurchaseOrder(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/grn') {
+        reply(201, svc.createMaterialInwardGrn(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/qc/decide') {
+        reply(200, svc.recordQcDecision(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/bills') {
+        reply(201, svc.postPurchaseBill(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/bills/freight') {
+        reply(200, svc.applyFreightLandedCost(session, (await readJson(req)) as any));
+        return;
+      }
+
+      // Job Work & Production
+      if (req.method === 'POST' && path === '/api/job-work/dispatch') {
+        reply(201, svc.dispatchJobWork(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/job-work/receive') {
+        reply(200, svc.receiveJobWorkReturn(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/production/output') {
+        reply(201, svc.recordProductionOutput(session, (await readJson(req)) as any));
+        return;
+      }
+
+      // Sales Invoices & PDF Preview
+      if (req.method === 'POST' && path === '/api/invoices') {
+        reply(201, svc.createTaxInvoice(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path.startsWith('/api/invoices/') && path.endsWith('/amend')) {
+        const id = path.split('/')[3]!;
+        reply(200, svc.attemptInvoiceAmendment(session, id));
+        return;
+      }
+      if (req.method === 'GET' && path.startsWith('/api/invoices/') && path.endsWith('/pdf-preview')) {
+        const id = path.split('/')[3]!;
+        const html = svc.renderInvoiceHtmlPreview(session, id);
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(html);
+        return;
+      }
+
+      // Accounting, Consolidation, Backup, DPDP, Audit
+      if (req.method === 'GET' && path === '/api/statements') {
+        reply(200, svc.getFinancialStatements(session));
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/consolidation') {
+        reply(200, svc.getConsolidatedTenantSummary(session.tenantId));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/backup/export') {
+        reply(200, svc.exportCompanyBackup(session));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/dpdp/anonymize') {
+        const body = await readJson(req);
+        reply(200, svc.anonymizePartyPii(session, String(body['partyId'] ?? '')));
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/audit') {
+        reply(200, { integrity: db.audit.verifyIntegrity(), events: db.audit.queryByCompany(session.tenantId, session.activeCompanyId) });
+        return;
+      }
+
+      // Phase 4-6: Templates, A4 QR Grid, Fixed Assets, Budgets, Bank Recon, Import Dry-Run, Alerts
+      if (req.method === 'GET' && path === '/api/templates/pdf') {
+        reply(200, svc.getPdfTemplate(session));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/templates/pdf') {
+        reply(200, svc.savePdfTemplate(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/labels/a4-grid') {
+        const colsParam = Number(url.searchParams.get('cols') ?? 3);
+        const cols = colsParam === 2 || colsParam === 4 ? colsParam : 3;
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(svc.renderA4QrLabelSheet(session, cols));
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/fixed-assets') {
+        reply(200, db.fixedAssets.filter((a) => a.companyId === session.activeCompanyId));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/fixed-assets') {
+        reply(201, svc.registerFixedAsset(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path.startsWith('/api/fixed-assets/') && path.endsWith('/depreciate')) {
+        const id = path.split('/')[3]!;
+        const body = await readJson(req);
+        reply(200, svc.runSchedule2AndItDepreciation(session, id, body['fyEndDateIso'] ? String(body['fyEndDateIso']) : undefined));
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/budgets') {
+        reply(200, svc.getBudgetVarianceReport(session));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/budgets') {
+        reply(201, svc.createBudget(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/bank/reconcile') {
+        const body = await readJson(req);
+        reply(200, svc.reconcileBankCsv(session, String(body['csv'] ?? '')));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/import/dry-run') {
+        const body = await readJson(req);
+        reply(200, svc.dryRunImport(session, String(body['payload'] ?? '')));
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/consolidation/eliminated') {
+        const elim = Number(url.searchParams.get('elim') ?? 0);
+        reply(200, svc.getEliminatedConsolidation(session.tenantId, elim));
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/alerts') {
+        reply(200, svc.runComplianceAlerts(session));
+        return;
+      }
+
+      // Tenant Owner Approval Endpoints for Super Admin Support & Deletion (Q36 / SA-05)
+      if (req.method === 'POST' && path.startsWith('/api/support-requests/') && path.endsWith('/approve')) {
+        if (session.scopeType !== 'TENANT_OWNER') throw new ErpError(403, 'OWNER_REQUIRED', 'Only Tenant Owner can approve support access.');
+        const id = path.split('/')[3]!;
+        const reqRec = db.supportRequests.find((r) => r.id === id && r.tenantId === session.tenantId);
+        if (!reqRec) throw new ErpError(404, 'NOT_FOUND', 'Support request not found.');
+        reqRec.status = 'ACTIVE';
+        reqRec.approvedByOwnerId = session.userId;
+        reqRec.expiresAt = new Date(Date.now() + reqRec.requestedMinutes * 60 * 1000).toISOString();
+        db.audit.append({
+          tenantId: session.tenantId, companyId: reqRec.companyId, actorType: 'TENANT_USER', actorId: session.userId,
+          action: 'SUPPORT_ACCESS_APPROVED', entityType: 'SUPPORT_REQUEST', entityId: reqRec.id,
+          newValues: { adminId: reqRec.adminId, ticketRef: reqRec.ticketRef, expiresAt: reqRec.expiresAt },
+        });
+        reply(200, reqRec);
+        return;
+      }
+      if (req.method === 'POST' && path.startsWith('/api/deletion-requests/') && path.endsWith('/approve')) {
+        if (session.scopeType !== 'TENANT_OWNER') throw new ErpError(403, 'OWNER_REQUIRED', 'Only Tenant Owner can approve account deletion.');
+        const id = path.split('/')[3]!;
+        const delRec = db.deletionRequests.find((r) => r.id === id && r.tenantId === session.tenantId);
+        if (!delRec) throw new ErpError(404, 'NOT_FOUND', 'Deletion request not found.');
+        const backup = svc.exportCompanyBackup(session);
+        delRec.status = 'COOLING_OFF';
+        delRec.approvedByOwnerId = session.userId;
+        delRec.backupChecksum = backup.sha256Checksum;
+        delRec.graceExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+        db.audit.append({
+          tenantId: session.tenantId, companyId: session.activeCompanyId, actorType: 'TENANT_USER', actorId: session.userId,
+          action: 'DELETION_APPROVED_COOLING_OFF_7D', entityType: 'DELETION_REQUEST', entityId: delRec.id,
+          newValues: { backupChecksum: backup.sha256Checksum, graceExpiresAt: delRec.graceExpiresAt },
+        });
+        reply(200, delRec);
+        return;
+      }
+
+      sendJson(res, 404, { error: 'NOT_FOUND', path });
+    } catch (err) {
+      if (err instanceof ErpError) {
+        sendJson(res, err.status, { error: err.code, message: err.message });
+      } else {
+        sendJson(res, 500, { error: 'INTERNAL_ERROR', message: (err as Error).message });
+      }
+    }
+  });
+
+  return { server, db, svc };
+}
+
+// Run standalone if invoked directly
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const port = Number(process.env['PORT'] ?? 4000);
+  const { server } = createTenantApiServer();
+  server.listen(port, () => {
+    console.log(`Tenant ERP API running at http://localhost:${port}`);
+  });
+}
