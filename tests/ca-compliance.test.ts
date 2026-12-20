@@ -72,6 +72,15 @@ test('CA Checklist 3: TDS 194C/194Q Thresholds, MSME 43B(h), Fixed Assets Schedu
   assert.equal(qCross.taxableBaseForTds, 500000); // ONLY excess over ₹50L!
   assert.equal(qCross.tdsAmount, 500);
 
+  // Customized per-company TDS threshold & rate override
+  const customTds = computeTdsDeduction({
+    section: '194C', entityType: 'COMPANY_OTHER', billTaxableAmount: 25000, fyCumulativePriorTaxable: 0,
+    config: { tds194cSingleThresholdInr: 20000, tds194cCompanyPct: 2.5 },
+  });
+  assert.equal(customTds.customized, true);
+  assert.equal(customTds.applicable, true);
+  assert.equal(customTds.tdsAmount, 625);
+
   assert.equal(computeMsmeDueDate('2026-11-01', 'SMALL', false, 60).dueDateIso, '2026-11-16'); // 15d
   assert.equal(computeMsmeDueDate('2026-11-01', 'SMALL', true, 60).dueDateIso, '2026-12-16');  // 45d
   assert.equal(computeMsmeDueDate('2026-11-01', 'MEDIUM', false, 60).msmeApplicable, false);

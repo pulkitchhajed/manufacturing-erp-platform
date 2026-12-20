@@ -17,6 +17,21 @@ import {
 import type { SaasPlanConfig } from '../../../packages/saas-pricing-engine/src/index.ts';
 import type { PdfTemplateConfig } from '../../../packages/accounting-depth/src/index.ts';
 
+export interface StatutoryRulesConfig {
+  defaultCostingMethod: CostingMethod;
+  tds194cSingleThresholdInr: number;
+  tds194cAggThresholdInr: number;
+  tds194cCompanyPct: number;
+  tds194qThresholdInr: number;
+  tds194qRatePct: number;
+  msmeDefaultDays: number;
+  msmeWrittenDays: number;
+  itc04InputDays: number;
+  itc04CapitalDays: number;
+  irnCancelWindowHours: number;
+  auditRetentionYears: number;
+}
+
 export interface CompanyPolicies {
   negativeStockPolicy: 'BLOCK' | 'WARN_AND_ALLOW';
   enableDualUom: boolean;
@@ -26,6 +41,7 @@ export interface CompanyPolicies {
   scrapValuationMode: 'NRV_REDUCE_WIP' | 'ZERO_VALUE_MEMO';
   qrMandatoryAlways: boolean;
   allowSupervisorQrOverride: boolean;
+  statutoryRules?: StatutoryRulesConfig;
 }
 
 export interface TenantEntity {
@@ -573,6 +589,20 @@ export function createSeededDatabase(): ErpDatabase {
     scrapValuationMode: 'NRV_REDUCE_WIP',
     qrMandatoryAlways: true,
     allowSupervisorQrOverride: true,
+    statutoryRules: {
+      defaultCostingMethod: 'WEIGHTED_AVG',
+      tds194cSingleThresholdInr: 30000,
+      tds194cAggThresholdInr: 100000,
+      tds194cCompanyPct: 2,
+      tds194qThresholdInr: 5000000,
+      tds194qRatePct: 0.1,
+      msmeDefaultDays: 15,
+      msmeWrittenDays: 45,
+      itc04InputDays: 365,
+      itc04CapitalDays: 1095,
+      irnCancelWindowHours: 24,
+      auditRetentionYears: 8,
+    },
   };
 
   db.companies.push(

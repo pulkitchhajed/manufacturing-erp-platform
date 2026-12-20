@@ -21,34 +21,55 @@ export function computeGstSplit(input: {
 // -----------------------------------------------------------------------------
 // 2. TDS Sec 194C & Sec 194Q Cumulative FY Threshold Engine
 // -----------------------------------------------------------------------------
+export interface StatutoryTdsConfig {
+  tds194cSingleThresholdInr: number;
+  tds194cAggThresholdInr: number;
+  tds194cIndividualPct: number;
+  tds194cCompanyPct: number;
+  tds194qThresholdInr: number;
+  tds194qRatePct: number;
+}
+
+export const DEFAULT_INDIA_TDS_CONFIG: StatutoryTdsConfig = {
+  tds194cSingleThresholdInr: 30_000,
+  tds194cAggThresholdInr: 100_000,
+  tds194cIndividualPct: 1,
+  tds194cCompanyPct: 2,
+  tds194qThresholdInr: 5_000_000,
+  tds194qRatePct: 0.1,
+};
+
 export function computeTdsDeduction(input: {
   section: '194C' | '194Q';
   entityType: 'INDIVIDUAL_HUF' | 'COMPANY_OTHER';
   billTaxableAmount: number;
   fyCumulativePriorTaxable: number;
-}): { applicable: boolean; taxableBaseForTds: number; ratePct: number; tdsAmount: number; reason: string } {
+  config?: Partial<StatutoryTdsConfig>;
+}): { applicable: boolean; taxableBaseForTds: number; ratePct: number; tdsAmount: number; reason: string; customized: boolean } {
+  const cfg: StatutoryTdsConfig = { ...DEFAULT_INDIA_TDS_CONFIG, ...input.config };
+  const customized = Boolean(input.config && Object.keys(input.config).length > 0);
   if (input.section === '194C') {
-    const singleHit = input.billTaxableAmount > 30_000;
-    const aggHit = input.fyCumulativePriorTaxable + input.billTaxableAmount > 100_000;
+    const singleHit = input.billTaxableAmount > cfg.tds194cSingleThresholdInr;
+    const aggHit = input.fyCumulativePriorTaxable + input.billTaxableAmount > cfg.tds194cAggThresholdInr;
     if (!singleHit && !aggHit) {
-      return { applicable: false, taxableBaseForTds: 0, ratePct: 0, tdsAmount: 0, reason: 'Below 194C threshold (₹30k single / ₹1L FY).' };
+      return { applicable: false, taxableBaseForTds: 0, ratePct: 0, tdsAmount: 0, reason: `Below 194C threshold (₹${cfg.tds194cSingleThresholdInr} single / ₹${cfg.tds194cAggThresholdInr} FY).`, customized };
     }
-    const ratePct = input.entityType === 'INDIVIDUAL_HUF' ? 1 : 2;
+    const ratePct = input.entityType === 'INDIVIDUAL_HUF' ? cfg.tds194cIndividualPct : cfg.tds194cCompanyPct;
     const tdsAmount = roundMoney(input.billTaxableAmount * (ratePct / 100));
-    return { applicable: true, taxableBaseForTds: input.billTaxableAmount, ratePct, tdsAmount, reason: singleHit ? 'Single bill > ₹30,000' : 'FY aggregate > ₹1,00,000' };
+    return { applicable: true, taxableBaseForTds: input.billTaxableAmount, ratePct, tdsAmount, reason: singleHit ? `Single bill > ₹${cfg.tds194cSingleThresholdInr}` : `FY aggregate > ₹${cfg.tds194cAggThresholdInr}`, customized };
   }
 
-  // Sec 194Q: 0.1% ONLY on the amount EXCEEDING ₹50,00,000 in the FY!
-  const THRESHOLD = 5_000_000;
+  // Sec 194Q: deduct ONLY on the amount EXCEEDING threshold in the FY!
+  const THRESHOLD = cfg.tds194qThresholdInr;
   const newCum = input.fyCumulativePriorTaxable + input.billTaxableAmount;
   if (newCum <= THRESHOLD) {
-    return { applicable: false, taxableBaseForTds: 0, ratePct: 0, tdsAmount: 0, reason: 'Below 194Q ₹50L FY threshold.' };
+    return { applicable: false, taxableBaseForTds: 0, ratePct: 0, tdsAmount: 0, reason: `Below 194Q ₹${THRESHOLD} FY threshold.`, customized };
   }
   const excess = input.fyCumulativePriorTaxable >= THRESHOLD
     ? input.billTaxableAmount
     : roundMoney(newCum - THRESHOLD);
-  const tdsAmount = roundMoney(excess * 0.001);
-  return { applicable: true, taxableBaseForTds: excess, ratePct: 0.1, tdsAmount, reason: '194Q applies on excess over ₹50,00,000' };
+  const tdsAmount = roundMoney(excess * (cfg.tds194qRatePct / 100));
+  return { applicable: true, taxableBaseForTds: excess, ratePct: cfg.tds194qRatePct, tdsAmount, reason: `194Q applies on excess over ₹${THRESHOLD}`, customized };
 }
 
 // -----------------------------------------------------------------------------

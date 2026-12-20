@@ -5,6 +5,12 @@ export async function renderSettings(pane) {
   const audit = await api('/api/audit');
   const active = state.data.companies.find((c) => c.id === state.data.activeCompanyId);
   const p = active.policies;
+  const sr = p.statutoryRules || {
+    defaultCostingMethod: 'WEIGHTED_AVG', tds194cSingleThresholdInr: 30000, tds194cAggThresholdInr: 100000,
+    tds194cCompanyPct: 2, tds194qThresholdInr: 5000000, tds194qRatePct: 0.1,
+    msmeDefaultDays: 15, msmeWrittenDays: 45, itc04InputDays: 365, itc04CapitalDays: 1095,
+    irnCancelWindowHours: 24, auditRetentionYears: 8,
+  };
 
   pane.innerHTML = `
     <div class="hd">
@@ -31,7 +37,43 @@ export async function renderSettings(pane) {
         <button class="btn" id="pw-go">Update Password</button>
       </div>
     </div>
+    <div class="pn g">
+      <div class="between"><h3>Customizable Statutory &amp; CA Rules (Per Company)</h3><span class="tg wn">Defaults match Indian Law — edit per your CA</span></div>
+      <div class="g c4">
+        <div><label>Default Costing</label><select id="sr-cost">${['WEIGHTED_AVG','FIFO','SPECIFIC_BATCH','STANDARD','JOB_PROCESS'].map((m)=>`<option ${sr.defaultCostingMethod===m?'selected':''}>${m}</option>`).join('')}</select></div>
+        <div><label>TDS 194C Single (₹)</label><input id="sr-194cs" type="number" value="${sr.tds194cSingleThresholdInr}"/></div>
+        <div><label>TDS 194C FY Agg (₹)</label><input id="sr-194ca" type="number" value="${sr.tds194cAggThresholdInr}"/></div>
+        <div><label>TDS 194C Rate (%)</label><input id="sr-194cr" type="number" step="0.1" value="${sr.tds194cCompanyPct}"/></div>
+        <div><label>TDS 194Q FY Limit (₹)</label><input id="sr-194q" type="number" value="${sr.tds194qThresholdInr}"/></div>
+        <div><label>TDS 194Q Rate (%)</label><input id="sr-194qr" type="number" step="0.01" value="${sr.tds194qRatePct}"/></div>
+        <div><label>MSME Default / Written (d)</label><div class="row" style="flex-wrap:nowrap"><input id="sr-msme1" type="number" value="${sr.msmeDefaultDays}"/><input id="sr-msme2" type="number" value="${sr.msmeWrittenDays}"/></div></div>
+        <div><label>ITC-04 Input / Cap (d)</label><div class="row" style="flex-wrap:nowrap"><input id="sr-itc1" type="number" value="${sr.itc04InputDays}"/><input id="sr-itc2" type="number" value="${sr.itc04CapitalDays}"/></div></div>
+      </div>
+      <div class="row"><button class="btn p" id="sr-save">Save Custom Statutory Rules</button><span class="sm mu">Changes are recorded in the hash-chained Audit Edit Log.</span></div>
+    </div>
     <div class="pn"><h3>Hash-Chained Audit Edit Log</h3><div id="aud-tbl"></div></div>`;
+
+  pane.querySelector('#sr-save').onclick = async () => {
+    await api('/api/companies/profile', { method: 'PUT', body: {
+      policies: {
+        statutoryRules: {
+          defaultCostingMethod: pane.querySelector('#sr-cost').value,
+          tds194cSingleThresholdInr: +pane.querySelector('#sr-194cs').value,
+          tds194cAggThresholdInr: +pane.querySelector('#sr-194ca').value,
+          tds194cCompanyPct: +pane.querySelector('#sr-194cr').value,
+          tds194qThresholdInr: +pane.querySelector('#sr-194q').value,
+          tds194qRatePct: +pane.querySelector('#sr-194qr').value,
+          msmeDefaultDays: +pane.querySelector('#sr-msme1').value,
+          msmeWrittenDays: +pane.querySelector('#sr-msme2').value,
+          itc04InputDays: +pane.querySelector('#sr-itc1').value,
+          itc04CapitalDays: +pane.querySelector('#sr-itc2').value,
+          irnCancelWindowHours: sr.irnCancelWindowHours,
+          auditRetentionYears: sr.auditRetentionYears,
+        },
+      },
+    }});
+    toast('Custom statutory & CA rules saved and audit-logged!'); await reloadBootstrap(); renderSettings(pane);
+  };
 
   pane.querySelector('#cp-save').onclick = async () => {
     await api('/api/companies/profile', { method: 'PUT', body: {
