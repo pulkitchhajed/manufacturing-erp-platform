@@ -32,6 +32,12 @@ export interface StatutoryRulesConfig {
   auditRetentionYears: number;
 }
 
+export interface MenuItemConfig {
+  key: string;
+  label: string;
+  visible: boolean;
+}
+
 export interface CompanyPolicies {
   negativeStockPolicy: 'BLOCK' | 'WARN_AND_ALLOW';
   enableDualUom: boolean;
@@ -42,6 +48,7 @@ export interface CompanyPolicies {
   qrMandatoryAlways: boolean;
   allowSupervisorQrOverride: boolean;
   statutoryRules?: StatutoryRulesConfig;
+  menuConfig?: MenuItemConfig[];
 }
 
 export interface TenantEntity {

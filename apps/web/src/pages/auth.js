@@ -17,7 +17,7 @@ export function renderLogin(container, onSuccess) {
           <button class="btn sm" id="lg-reset">Have a reset token?</button>
         </div>
         <p class="sm mu" style="border-top:1px solid var(--line);padding-top:10px">
-          New organization? Create your first Customer &amp; Tenant Owner account in the Super Admin Console (<code>http://localhost:4100</code>).
+          Setting up a new company? First create your owner login in the <a href="http://localhost:4100" style="color:var(--pri);font-weight:600">Platform Admin Console (localhost:4100)</a>.
         </p>
       </div>
     </div>`;

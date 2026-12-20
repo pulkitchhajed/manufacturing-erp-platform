@@ -1,16 +1,85 @@
 import { state, api, reloadBootstrap } from '../api.js';
 import { esc, toast } from '../components/ui.js';
 
-const PALETTE = [
-  'DOCUMENT', 'IN_HOUSE_OPERATION', 'OUTSIDE_OPERATION', 'OUTSIDE_OPERATION_RETURN',
-  'QC_CHECK', 'APPROVAL', 'CONDITION', 'SPLIT_PARTIAL', 'REWORK_LOOP', 'CUSTOM_STEP', 'NOTIFICATION',
+export const DEFAULT_MENU = [
+  { key: 'home', label: 'Home', visible: true },
+  { key: 'flow', label: 'Design your flow', visible: true },
+  { key: 'masters', label: 'Items & parties', visible: true },
+  { key: 'buying', label: 'Purchase', visible: true },
+  { key: 'stock', label: 'Stock & tracking', visible: true },
+  { key: 'jobwork', label: 'Outside work', visible: true },
+  { key: 'selling', label: 'Production & sales', visible: true },
+  { key: 'money', label: 'Money & accounts', visible: true },
+  { key: 'depth', label: 'Assets & bank', visible: true },
+  { key: 'reports', label: 'PDFs & reports', visible: true },
+  { key: 'setup', label: 'Add new company', visible: true },
+  { key: 'team', label: 'Team & roles', visible: true },
+  { key: 'settings', label: 'Settings', visible: true },
 ];
-const TRIGGERS = [
-  '', 'RECEIPT_TO_QC_HOLD', 'RECEIPT_DIRECT_TO_STORE', 'POST_QC_TO_STORE', 'POST_QC_TO_REJECTED',
-  'POST_PURCHASE_BILL_AP', 'ISSUE_MATERIAL_TO_WIP', 'RECORD_OUTPUT_FG', 'RECORD_SCRAP_RECOVERY',
-  'BOOK_ABNORMAL_LOSS', 'ISSUE_TO_JOB_WORKER', 'TRANSFER_JOB_WORKER_TO_JOB_WORKER',
-  'RECEIVE_FROM_JOB_WORKER', 'POST_JOB_WORK_SERVICE_BILL', 'RESERVE_STOCK', 'DISPATCH_STOCK_TO_TRANSIT', 'POST_SALES_INVOICE_AR_COGS',
+
+const STEP_TYPES = [
+  { type: 'IN_HOUSE_OPERATION', label: 'In-house work', hint: 'Cutting, welding, packing inside your factory' },
+  { type: 'OUTSIDE_OPERATION', label: 'Send outside', hint: 'Send goods to a vendor (coating, plating, laser)' },
+  { type: 'OUTSIDE_OPERATION_RETURN', label: 'Receive back', hint: 'Get finished/processed goods back from vendor' },
+  { type: 'QC_CHECK', label: 'Quality check', hint: 'Accept good pieces, set aside rejected ones' },
+  { type: 'APPROVAL', label: 'Ask approval', hint: 'Pause until a manager or owner approves' },
+  { type: 'CONDITION', label: 'Yes / No rule', hint: 'Branch path based on value, vendor or item' },
+  { type: 'DOCUMENT', label: 'Form / paperwork', hint: 'Capture details, bill, challan or invoice' },
+  { type: 'CUSTOM_STEP', label: 'Custom step', hint: 'Your own named step with custom fields' },
+  { type: 'NOTIFICATION', label: 'Send alert', hint: 'Notify a team member when reached' },
 ];
+
+const QR_OPTIONS = [
+  { value: 'MANDATORY_SCAN_AND_QTY', label: 'Must scan QR & type quantity' },
+  { value: 'SCAN_WITH_SUPERVISOR_OVERRIDE', label: 'Scan QR (manager can override)' },
+  { value: 'PRINT_NEW_LABELS', label: 'Print new QR labels here' },
+  { value: 'NONE', label: 'No QR scan needed' },
+];
+
+const STOCK_ACTIONS = [
+  { value: '', label: 'Just save this step (no stock change)' },
+  { value: 'RECEIPT_TO_QC_HOLD', label: 'Receive material into Quality Hold' },
+  { value: 'POST_QC_TO_STORE', label: 'Move passed goods into Store' },
+  { value: 'POST_PURCHASE_BILL_AP', label: 'Book supplier bill' },
+  { value: 'ISSUE_MATERIAL_TO_WIP', label: 'Take raw material into factory' },
+  { value: 'ISSUE_TO_JOB_WORKER', label: 'Send stock to outside vendor (Challan)' },
+  { value: 'RECEIVE_FROM_JOB_WORKER', label: 'Bring stock back from vendor' },
+  { value: 'RECORD_OUTPUT_FG', label: 'Add finished goods to stock' },
+  { value: 'DISPATCH_STOCK_TO_TRANSIT', label: 'Send goods to customer' },
+  { value: 'POST_SALES_INVOICE_AR_COGS', label: 'Make tax invoice' },
+];
+
+const FIELD_TYPES = [
+  { value: 'text', label: 'Text' },
+  { value: 'number', label: 'Number' },
+  { value: 'qty', label: 'Quantity & unit' },
+  { value: 'date', label: 'Date' },
+  { value: 'dropdown', label: 'Pick from list' },
+  { value: 'photo', label: 'Photo upload' },
+  { value: 'signature', label: 'Signature' },
+];
+
+function friendlyStepType(type) {
+  return STEP_TYPES.find((s) => s.type === type)?.label || 'Custom step';
+}
+
+function normalizeFields(node) {
+  if (!Array.isArray(node.fieldDefs)) {
+    // Upgrade legacy customFields strings into rich plain-English fieldDefs
+    const legacy = Array.isArray(node.customFields) ? node.customFields : [];
+    node.fieldDefs = legacy.map((k) => ({
+      key: String(k),
+      label: String(k).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+      type: 'text',
+      required: false,
+    }));
+  }
+  return node.fieldDefs;
+}
+
+function syncLegacyCustomFields(node) {
+  node.customFields = normalizeFields(node).map((f) => f.key || f.label.toLowerCase().replace(/[^a-z0-9]+/g, '_'));
+}
 
 function pushUndo() {
   state.flowHistory.push(structuredClone(state.draftFlow));
@@ -23,88 +92,251 @@ function rebuildLinearEdges(f) {
   if (f.nodes[0]) f.entryNodeId = f.nodes[0].id;
 }
 
-export function renderFlowDesigner(pane) {
-  const f = state.draftFlow;
-  if (!f) {
+let activeSubTab = 'flow';
+let draftMenu = null;
+
+function getCompanyMenu() {
+  const active = state.data.companies.find((c) => c.id === state.data.activeCompanyId);
+  const saved = active?.policies?.menuConfig;
+  if (!Array.isArray(saved) || saved.length === 0) return structuredClone(DEFAULT_MENU);
+  const merged = saved.map((s) => ({ ...s }));
+  for (const def of DEFAULT_MENU) {
+    if (!merged.some((m) => m.key === def.key)) merged.push({ ...def });
+  }
+  return merged;
+}
+
+function renderFieldPreviewInput(field) {
+  if (field.type === 'date') return `<div class="pv-inp">DD / MM / YYYY</div>`;
+  if (field.type === 'number') return `<div class="pv-inp">0</div>`;
+  if (field.type === 'qty') return `<div class="pv-inp">0.00 &nbsp; (kg / pcs / m / L)</div>`;
+  if (field.type === 'dropdown') return `<div class="pv-inp">Choose option ▾</div>`;
+  if (field.type === 'photo') return `<div class="pv-inp" style="border-style:dashed;text-align:center">📷 Tap to take or drop photo</div>`;
+  if (field.type === 'signature') return `<div class="pv-inp" style="border-style:dashed;height:48px;display:flex;align-items:center;justify-content:center">✍ Sign here</div>`;
+  return `<div class="pv-inp">Type ${esc(field.label.toLowerCase())}…</div>`;
+}
+
+export function renderFlowDesigner(pane, navigate) {
+  const tabsHtml = `
+    <div class="tabs">
+      <button class="${activeSubTab === 'flow' ? 'on' : ''}" id="tab-fd-flow">1. Design your steps &amp; screens</button>
+      <button class="${activeSubTab === 'menu' ? 'on' : ''}" id="tab-fd-menu">2. Customize your menu bar</button>
+    </div>`;
+
+  if (activeSubTab === 'menu') {
+    if (!draftMenu) draftMenu = getCompanyMenu();
     pane.innerHTML = `
-      <div class="hd"><div><h1>Flow Designer (DAG)</h1><p class="mu">Build your own operational flow from scratch.</p></div></div>
-      <div class="pn g" style="max-width:560px">
-        <h3>No flows created yet</h3>
-        <p class="mu sm">Start a blank custom flow or load a starter template for your company.</p>
+      <div class="hd">
+        <div><h1>Customize your menu bar</h1><p class="mu">Rename items using your team's words, hide what you don't need, and pick the order.</p></div>
         <div class="row">
-          <button class="btn p" id="fd-new-hyb">+ Start Hybrid (In-House + Job Work)</button>
-          <button class="btn" id="fd-new-blank">+ Start Blank Flow</button>
+          <button class="btn" id="mn-reset">Reset defaults</button>
+          <button class="btn p" id="mn-save">Save menu bar</button>
         </div>
+      </div>
+      ${tabsHtml}
+      <div class="pn g" style="max-width:720px">
+        ${draftMenu.map((m, i) => `
+          <div class="menu-row">
+            <input type="checkbox" data-mvis="${i}" ${m.visible ? 'checked' : ''} title="Show in sidebar"/>
+            <input data-mlbl="${i}" value="${esc(m.label)}" />
+            <button class="btn sm" data-mup="${i}" ${i === 0 ? 'disabled' : ''}>↑</button>
+            <button class="btn sm" data-mdn="${i}" ${i === draftMenu.length - 1 ? 'disabled' : ''}>↓</button>
+            <span class="tg">${m.visible ? 'Shown' : 'Hidden'}</span>
+          </div>`).join('')}
+        <p class="sm mu">Saved directly for this company. Every team member immediately sees your clean custom menu.</p>
       </div>`;
-    pane.querySelector('#fd-new-hyb').onclick = () => {
-      state.draftFlow = {
-        schemaVersion: 2, docType: 'PRODUCTION_ROUTING', entryNodeId: 'step_1',
-        nodes: [
-          { id: 'step_1', type: 'DOCUMENT', label: 'Issue Material', roleRef: 'Tenant Owner', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'ISSUE_MATERIAL_TO_WIP' },
-          { id: 'step_2', type: 'OUTSIDE_OPERATION', label: 'Outside Job Work', roleRef: 'Tenant Owner', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'ISSUE_TO_JOB_WORKER' },
-          { id: 'step_3', type: 'OUTSIDE_OPERATION_RETURN', label: 'Receive From Vendor', roleRef: 'Tenant Owner', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'RECEIVE_FROM_JOB_WORKER' },
-          { id: 'step_4', type: 'DOCUMENT', label: 'Pack & Label FG', roleRef: 'Tenant Owner', qrPolicy: 'PRINT_NEW_LABELS', postingTrigger: 'RECORD_OUTPUT_FG' },
-        ],
-        edges: [{ from: 'step_1', to: 'step_2' }, { from: 'step_2', to: 'step_3' }, { from: 'step_3', to: 'step_4' }],
-      };
-      state.selNodeIdx = 0; renderFlowDesigner(pane);
-    };
-    pane.querySelector('#fd-new-blank').onclick = () => {
-      state.draftFlow = { schemaVersion: 2, docType: 'CUSTOM_FLOW', entryNodeId: 'step_1', nodes: [{ id: 'step_1', type: 'CUSTOM_STEP', label: 'Step 1', roleRef: 'Tenant Owner', qrPolicy: 'NONE' }], edges: [] };
-      state.selNodeIdx = 0; renderFlowDesigner(pane);
+
+    pane.querySelector('#tab-fd-flow').onclick = () => { activeSubTab = 'flow'; renderFlowDesigner(pane, navigate); };
+    pane.querySelector('#tab-fd-menu').onclick = () => { activeSubTab = 'menu'; renderFlowDesigner(pane, navigate); };
+    pane.querySelectorAll('[data-mvis]').forEach((el) => { el.onchange = () => { draftMenu[+el.dataset.mvis].visible = el.checked; renderFlowDesigner(pane, navigate); }; });
+    pane.querySelectorAll('[data-mlbl]').forEach((el) => { el.oninput = () => { draftMenu[+el.dataset.mlbl].label = el.value; }; });
+    pane.querySelectorAll('[data-mup]').forEach((el) => { el.onclick = () => { const i = +el.dataset.mup; if (i > 0) { const [x] = draftMenu.splice(i, 1); draftMenu.splice(i - 1, 0, x); renderFlowDesigner(pane, navigate); } }; });
+    pane.querySelectorAll('[data-mdn]').forEach((el) => { el.onclick = () => { const i = +el.dataset.mdn; if (i < draftMenu.length - 1) { const [x] = draftMenu.splice(i, 1); draftMenu.splice(i + 1, 0, x); renderFlowDesigner(pane, navigate); } }; });
+    pane.querySelector('#mn-reset').onclick = () => { draftMenu = structuredClone(DEFAULT_MENU); renderFlowDesigner(pane, navigate); };
+    pane.querySelector('#mn-save').onclick = async () => {
+      try {
+        await api('/api/companies/profile', { method: 'PUT', body: { policies: { menuConfig: draftMenu } } });
+        await reloadBootstrap();
+        toast('Menu bar updated! Look at your sidebar.');
+        navigate('flow');
+      } catch (e) { toast(e.message, true); }
     };
     return;
   }
+
+  const f = state.draftFlow;
+  if (!f) {
+    pane.innerHTML = `
+      <div class="hd"><div><h1>Design your flow</h1><p class="mu">Start with a simple template or build from scratch — zero technical words needed.</p></div></div>
+      ${tabsHtml}
+      <div class="pn g" style="max-width:600px">
+        <h3>Choose how you want to start</h3>
+        <div class="g c2">
+          <button class="btn p" id="fd-new-hyb">Factory + Outside Vendor Flow</button>
+          <button class="btn" id="fd-new-buy">Simple Purchase → Store Flow</button>
+          <button class="btn" id="fd-new-blank">Blank (Start with 1 step)</button>
+        </div>
+      </div>`;
+    pane.querySelector('#tab-fd-flow').onclick = () => { activeSubTab = 'flow'; renderFlowDesigner(pane, navigate); };
+    pane.querySelector('#tab-fd-menu').onclick = () => { activeSubTab = 'menu'; draftMenu = getCompanyMenu(); renderFlowDesigner(pane, navigate); };
+    pane.querySelector('#fd-new-hyb').onclick = () => {
+      state.draftFlow = {
+        schemaVersion: 2, docType: 'PRODUCTION_ROUTING', entryNodeId: 's1',
+        nodes: [
+          { id: 's1', type: 'DOCUMENT', label: 'Take raw material', roleRef: 'Store Keeper', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'ISSUE_MATERIAL_TO_WIP', customFields: ['machine_name'], fieldDefs: [{ key: 'machine_name', label: 'Machine name', type: 'text', required: true }, { key: 'planned_qty', label: 'Quantity taken', type: 'qty', required: true }] },
+          { id: 's2', type: 'OUTSIDE_OPERATION', label: 'Send to vendor', roleRef: 'Store Keeper', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'ISSUE_TO_JOB_WORKER', customFields: ['vendor_name'], fieldDefs: [{ key: 'vendor_name', label: 'Vendor name', type: 'dropdown', required: true }, { key: 'return_date', label: 'Expected back date', type: 'date', required: false }] },
+          { id: 's3', type: 'OUTSIDE_OPERATION_RETURN', label: 'Receive back', roleRef: 'Store Keeper', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'RECEIVE_FROM_JOB_WORKER', customFields: ['good_qty'], fieldDefs: [{ key: 'good_qty', label: 'Good quantity received', type: 'qty', required: true }, { key: 'scrap_photo', label: 'Photo of returned lot', type: 'photo', required: false }] },
+          { id: 's4', type: 'QC_CHECK', label: 'Quality check', roleRef: 'Quality Inspector', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'POST_QC_TO_STORE', customFields: ['checked_by'], fieldDefs: [{ key: 'checked_by', label: 'Inspector signature', type: 'signature', required: true }] },
+          { id: 's5', type: 'DOCUMENT', label: 'Pack finished goods', roleRef: 'Store Keeper', qrPolicy: 'PRINT_NEW_LABELS', postingTrigger: 'RECORD_OUTPUT_FG', customFields: ['box_count'], fieldDefs: [{ key: 'box_count', label: 'Boxes packed', type: 'number', required: true }] },
+        ],
+        edges: [{ from: 's1', to: 's2' }, { from: 's2', to: 's3' }, { from: 's3', to: 's4' }, { from: 's4', to: 's5' }],
+      };
+      state.selNodeIdx = 0; renderFlowDesigner(pane, navigate);
+    };
+    pane.querySelector('#fd-new-buy').onclick = () => {
+      state.draftFlow = {
+        schemaVersion: 2, docType: 'PURCHASE_CYCLE', entryNodeId: 'p1',
+        nodes: [
+          { id: 'p1', type: 'DOCUMENT', label: 'Order from supplier', roleRef: 'Purchase Manager', qrPolicy: 'NONE', fieldDefs: [{ key: 'supplier', label: 'Supplier', type: 'dropdown', required: true }, { key: 'expected_date', label: 'Need by date', type: 'date', required: false }] },
+          { id: 'p2', type: 'DOCUMENT', label: 'Receive at gate', roleRef: 'Store Keeper', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'RECEIPT_TO_QC_HOLD', fieldDefs: [{ key: 'vehicle_no', label: 'Vehicle number', type: 'text', required: false }, { key: 'recv_qty', label: 'Received quantity', type: 'qty', required: true }] },
+          { id: 'p3', type: 'QC_CHECK', label: 'Quality check', roleRef: 'Quality Inspector', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'POST_QC_TO_STORE', fieldDefs: [{ key: 'notes', label: 'Check notes', type: 'text', required: false }] },
+          { id: 'p4', type: 'DOCUMENT', label: 'Enter supplier bill', roleRef: 'Accountant', qrPolicy: 'NONE', postingTrigger: 'POST_PURCHASE_BILL_AP', fieldDefs: [{ key: 'bill_no', label: 'Supplier bill number', type: 'text', required: true }] },
+        ],
+        edges: [{ from: 'p1', to: 'p2' }, { from: 'p2', to: 'p3' }, { from: 'p3', to: 'p4' }],
+      };
+      state.selNodeIdx = 0; renderFlowDesigner(pane, navigate);
+    };
+    pane.querySelector('#fd-new-blank').onclick = () => {
+      state.draftFlow = { schemaVersion: 2, docType: 'CUSTOM_FLOW', entryNodeId: 's1', nodes: [{ id: 's1', type: 'CUSTOM_STEP', label: 'First step', roleRef: 'Tenant Owner', qrPolicy: 'NONE', fieldDefs: [{ key: 'notes', label: 'Notes', type: 'text', required: false }] }], edges: [] };
+      state.selNodeIdx = 0; renderFlowDesigner(pane, navigate);
+    };
+    return;
+  }
+
   const sel = f.nodes[state.selNodeIdx] || f.nodes[0];
+  const selFields = sel ? normalizeFields(sel) : [];
   const versions = [...state.data.flows].sort((a, b) => b.versionNumber - a.versionNumber);
 
   pane.innerHTML = `
     <div class="hd">
-      <div><h1>Flow Designer (DAG)</h1><p class="mu">Drag blocks, reorder steps, branch conditions, add outside job work &amp; guard report fields.</p></div>
+      <div><h1>Design your flow &amp; screens</h1><p class="mu">Click any step to edit its fields — watch the real page preview update instantly on the right.</p></div>
       <div class="row">
         <button class="btn sm" id="fd-undo" ${state.flowHistory.length ? '' : 'disabled'}>Undo</button>
-        <button class="btn" id="fd-sim">Test Dry-Run</button>
-        <button class="btn p" id="fd-pub">Publish Version</button>
+        <button class="btn" id="fd-sim">Test flow</button>
+        <button class="btn p" id="fd-pub">Save &amp; publish</button>
       </div>
     </div>
+    ${tabsHtml}
+
     <div class="pn g">
-      <div class="row">${PALETTE.map((t) => `<button class="btn sm" draggable="true" data-add="${t}">+ ${t}</button>`).join('')}</div>
-      <div class="flow-canvas" id="fd-canvas">
+      <div class="sm mu" style="font-weight:600">Add a step (click or drag onto the flow below):</div>
+      <div class="row">${STEP_TYPES.map((s) => `<button class="btn sm" draggable="true" title="${esc(s.hint)}" data-add="${s.type}">+ ${esc(s.label)}</button>`).join('')}</div>
+      <div class="flow-canvas" id="fd-canvas" style="min-height:110px;padding:14px">
         <div class="flow-nodes">
           ${f.nodes.map((n, i) => `
             <div class="node ${i === state.selNodeIdx ? 'sel' : ''} ${n.type === 'CONDITION' ? 'branch' : ''} ${n.type.includes('OUTSIDE') ? 'outside' : ''}" draggable="true" data-idx="${i}">
-              <b>${esc(n.label)}</b>
-              <small>${esc(n.type)}</small>
-              <small>${esc(n.qrPolicy || 'NONE')} · ${esc(n.postingTrigger || '—')}</small>
+              <div class="sm mu" style="font-size:10.5px">Step ${i + 1} · ${esc(friendlyStepType(n.type))}</div>
+              <b style="display:block;margin-top:2px">${esc(n.label)}</b>
+              <small>${esc(n.roleRef || 'Anyone')} · ${normalizeFields(n).length} field(s)</small>
             </div>${i < f.nodes.length - 1 ? '<span class="mu" style="font-size:18px">→</span>' : ''}`).join('')}
         </div>
       </div>
-      ${sel ? `
-        <div class="pn g c3" style="background:var(--bg)">
-          <div><label>Step Label</label><input id="nd-label" value="${esc(sel.label)}"/></div>
-          <div><label>Assigned Role</label><input id="nd-role" value="${esc(sel.roleRef || '')}"/></div>
-          <div><label>Custom Fields (comma sep)</label><input id="nd-fields" value="${esc((sel.customFields || []).join(', '))}"/></div>
-          <div><label>QR Verification Policy</label><select id="nd-qr">${['MANDATORY_SCAN_AND_QTY', 'SCAN_WITH_SUPERVISOR_OVERRIDE', 'PRINT_NEW_LABELS', 'NONE'].map((q) => `<option ${sel.qrPolicy === q ? 'selected' : ''}>${q}</option>`).join('')}</select></div>
-          <div><label>Posting Trigger (Safe Enum)</label><select id="nd-trg">${TRIGGERS.map((t) => `<option value="${t}" ${sel.postingTrigger === t ? 'selected' : ''}>${t || '— None —'}</option>`).join('')}</select></div>
-          <div><label>Keyboard Reorder / Remove</label><div class="row"><button class="btn sm" id="nd-left">←</button><button class="btn sm" id="nd-right">→</button><button class="btn sm d" id="nd-del">Remove</button></div></div>
-        </div>` : ''}
-      <p class="sm mu">Active saved report guards: ${state.data.savedReports.map((r) => `<b>${esc(r.reportName)}</b> (requires ${r.requiredFields.map((x) => `<code>${esc(x)}</code>`).join(', ')})`).join(' · ') || 'None'}</p>
-      <div id="fd-out"></div>
     </div>
+
+    ${sel ? `
+    <div class="split-wb">
+      <!-- LEFT: SIMPLE EDITOR -->
+      <div class="pn g">
+        <div class="between">
+          <h3>Edit step: ${esc(sel.label)}</h3>
+          <div class="row">
+            <button class="btn sm" id="nd-left" title="Move earlier">← Earlier</button>
+            <button class="btn sm" id="nd-right" title="Move later">Later →</button>
+            <button class="btn sm d" id="nd-del">Delete</button>
+          </div>
+        </div>
+        <div class="g c2">
+          <div><label>What should you call this step?</label><input id="nd-label" value="${esc(sel.label)}"/></div>
+          <div><label>Who fills this page?</label><input id="nd-role" value="${esc(sel.roleRef || '')}" placeholder="e.g., Store Keeper"/></div>
+        </div>
+        <div><label>QR scan rule on this step</label><select id="nd-qr">${QR_OPTIONS.map((q) => `<option value="${q.value}" ${sel.qrPolicy === q.value ? 'selected' : ''}>${esc(q.label)}</option>`).join('')}</select></div>
+        <div><label>What happens to stock or accounts?</label><select id="nd-trg">${STOCK_ACTIONS.map((a) => `<option value="${a.value}" ${(sel.postingTrigger || '') === a.value ? 'selected' : ''}>${esc(a.label)}</option>`).join('')}</select></div>
+
+        <hr style="border:0;border-top:1px solid var(--line)"/>
+        <div class="between">
+          <h3>Fields shown on this page</h3>
+          <button class="btn sm p" id="fld-add">+ Add field</button>
+        </div>
+        <div>
+          ${selFields.length ? selFields.map((fld, fi) => `
+            <div class="field-row">
+              <input data-flbl="${fi}" value="${esc(fld.label)}" placeholder="Field name" />
+              <select data-ftype="${fi}">${FIELD_TYPES.map((ft) => `<option value="${ft.value}" ${fld.type === ft.value ? 'selected' : ''}>${esc(ft.label)}</option>`).join('')}</select>
+              <label style="margin:0;white-space:nowrap;font-weight:500"><input type="checkbox" data-freq="${fi}" ${fld.required ? 'checked' : ''}/> Req</label>
+              <button class="btn sm" data-fup="${fi}" ${fi === 0 ? 'disabled' : ''}>↑</button>
+              <button class="btn sm d" data-fdel="${fi}">×</button>
+            </div>`).join('') : '<p class="sm mu">No custom fields yet. Click <b>+ Add field</b> above to design this page.</p>'}
+        </div>
+      </div>
+
+      <!-- RIGHT: LIVE SCREEN PREVIEW -->
+      <div class="preview-frame">
+        <div class="pv-bar">
+          <span><b>Live page preview</b> — what your staff sees</span>
+          <span>Step ${state.selNodeIdx + 1} of ${f.nodes.length}</span>
+        </div>
+        <div class="pv-body">
+          <div class="between">
+            <div>
+              <div class="sm mu">${esc(friendlyStepType(sel.type))}</div>
+              <h2 style="font-size:21px;margin-top:2px">${esc(sel.label)}</h2>
+            </div>
+            <span class="tg ok">Filled by: ${esc(sel.roleRef || 'Anyone')}</span>
+          </div>
+
+          ${sel.qrPolicy && sel.qrPolicy !== 'NONE' ? `
+            <div class="pv-qr">
+              <span><b>QR Check:</b> ${esc(QR_OPTIONS.find((q) => q.value === sel.qrPolicy)?.label || '')}</span>
+              <span class="tg" style="background:#fff;color:var(--pri-ink)">[ Scan QR ]</span>
+            </div>` : ''}
+
+          <div class="g c2">
+            ${selFields.length ? selFields.map((fld) => `
+              <div class="pv-field">
+                <span style="font-size:12px;font-weight:600">${esc(fld.label)}${fld.required ? ' <span style="color:var(--err)">*</span>' : ''}</span>
+                ${renderFieldPreviewInput(fld)}
+              </div>`).join('') : '<div class="empty" style="grid-column:1/-1;border:1px dashed var(--bd);border-radius:10px">Add fields on the left to watch this page build live!</div>'}
+          </div>
+
+          <div class="between" style="border-top:1px solid var(--line);padding-top:12px;margin-top:4px">
+            <span class="sm mu">${esc(STOCK_ACTIONS.find((a) => a.value === (sel.postingTrigger || ''))?.label || '')}</span>
+            <div class="row"><span class="btn sm">Save draft</span><span class="btn sm p">Complete step →</span></div>
+          </div>
+        </div>
+      </div>
+    </div>` : ''}
+
+    <div id="fd-out"></div>
+
+    ${versions.length ? `
     <div class="pn">
-      <h3>Version History &amp; 1-Click Revert</h3>
-      <table style="margin-top:8px"><thead><tr><th>Version</th><th>Name</th><th>Status</th><th>Action</th></tr></thead>
-      <tbody>${versions.map((v) => `<tr><td>v${v.versionNumber}</td><td>${esc(v.name)}</td><td><span class="tg ${v.status === 'LIVE' ? 'ok' : ''}">${v.status}</span></td><td>${v.status !== 'LIVE' ? `<button class="btn sm" data-revert="${v.id}">Revert to v${v.versionNumber}</button>` : '—'}</td></tr>`).join('')}</tbody></table>
-    </div>`;
+      <h3>Saved versions</h3>
+      <table style="margin-top:8px"><thead><tr><th>Version</th><th>Flow name</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody>${versions.map((v) => `<tr><td>v${v.versionNumber}</td><td>${esc(v.name)}</td><td><span class="tg ${v.status === 'LIVE' ? 'ok' : ''}">${v.status === 'LIVE' ? 'Active' : 'Older'}</span></td><td>${v.status !== 'LIVE' ? `<button class="btn sm" data-revert="${v.id}">Restore v${v.versionNumber}</button>` : '—'}</td></tr>`).join('')}</tbody></table>
+    </div>` : ''}`;
+
+  pane.querySelector('#tab-fd-flow').onclick = () => { activeSubTab = 'flow'; renderFlowDesigner(pane, navigate); };
+  pane.querySelector('#tab-fd-menu').onclick = () => { activeSubTab = 'menu'; draftMenu = getCompanyMenu(); renderFlowDesigner(pane, navigate); };
 
   pane.querySelectorAll('[data-add]').forEach((b) => {
     const type = b.dataset.add;
+    const label = friendlyStepType(type);
     b.onclick = () => {
       pushUndo();
-      f.nodes.push({ id: 'n_' + Date.now().toString(36), type, label: type.replace(/_/g, ' '), roleRef: 'Tenant Owner', qrPolicy: type.includes('OUTSIDE') ? 'MANDATORY_SCAN_AND_QTY' : 'NONE' });
+      f.nodes.push({ id: 'n_' + Date.now().toString(36), type, label, roleRef: 'Store Keeper', qrPolicy: type.includes('OUTSIDE') || type === 'QC_CHECK' ? 'MANDATORY_SCAN_AND_QTY' : 'NONE', customFields: [], fieldDefs: [{ key: 'notes', label: 'Notes', type: 'text', required: false }] });
       rebuildLinearEdges(f);
       state.selNodeIdx = f.nodes.length - 1;
-      renderFlowDesigner(pane);
+      renderFlowDesigner(pane, navigate);
     };
     b.ondragstart = (e) => e.dataTransfer.setData('text/new', type);
   });
@@ -114,12 +346,12 @@ export function renderFlowDesigner(pane) {
   canvas.ondrop = (e) => {
     e.preventDefault();
     const nt = e.dataTransfer.getData('text/new');
-    if (nt) { pushUndo(); f.nodes.push({ id: 'n_' + Date.now().toString(36), type: nt, label: nt.replace(/_/g, ' '), roleRef: 'Tenant Owner', qrPolicy: 'NONE' }); rebuildLinearEdges(f); renderFlowDesigner(pane); }
+    if (nt) { pushUndo(); f.nodes.push({ id: 'n_' + Date.now().toString(36), type: nt, label: friendlyStepType(nt), roleRef: 'Store Keeper', qrPolicy: 'NONE', customFields: [], fieldDefs: [] }); rebuildLinearEdges(f); renderFlowDesigner(pane, navigate); }
   };
 
   pane.querySelectorAll('.node').forEach((el) => {
     const idx = Number(el.dataset.idx);
-    el.onclick = () => { state.selNodeIdx = idx; renderFlowDesigner(pane); };
+    el.onclick = () => { state.selNodeIdx = idx; renderFlowDesigner(pane, navigate); };
     el.ondragstart = (e) => e.dataTransfer.setData('text/idx', String(idx));
     el.ondragover = (e) => e.preventDefault();
     el.ondrop = (e) => {
@@ -131,38 +363,57 @@ export function renderFlowDesigner(pane) {
         f.nodes.splice(idx, 0, moved);
         rebuildLinearEdges(f);
         state.selNodeIdx = idx;
-        renderFlowDesigner(pane);
+        renderFlowDesigner(pane, navigate);
       }
     };
   });
 
-  pane.querySelector('#fd-undo').onclick = () => { const prev = state.flowHistory.pop(); if (prev) { state.draftFlow = prev; renderFlowDesigner(pane); } };
+  pane.querySelector('#fd-undo').onclick = () => { const prev = state.flowHistory.pop(); if (prev) { state.draftFlow = prev; renderFlowDesigner(pane, navigate); } };
   if (sel) {
-    pane.querySelector('#nd-label').onchange = (e) => { pushUndo(); sel.label = e.target.value; renderFlowDesigner(pane); };
-    pane.querySelector('#nd-role').onchange = (e) => { pushUndo(); sel.roleRef = e.target.value; };
-    pane.querySelector('#nd-fields').onchange = (e) => { pushUndo(); sel.customFields = e.target.value.split(',').map((s) => s.trim()).filter(Boolean); };
-    pane.querySelector('#nd-qr').onchange = (e) => { pushUndo(); sel.qrPolicy = e.target.value; renderFlowDesigner(pane); };
-    pane.querySelector('#nd-trg').onchange = (e) => { pushUndo(); sel.postingTrigger = e.target.value || undefined; renderFlowDesigner(pane); };
-    pane.querySelector('#nd-left').onclick = () => { if (state.selNodeIdx > 0) { pushUndo(); const [m] = f.nodes.splice(state.selNodeIdx, 1); f.nodes.splice(--state.selNodeIdx, 0, m); rebuildLinearEdges(f); renderFlowDesigner(pane); } };
-    pane.querySelector('#nd-right').onclick = () => { if (state.selNodeIdx < f.nodes.length - 1) { pushUndo(); const [m] = f.nodes.splice(state.selNodeIdx, 1); f.nodes.splice(++state.selNodeIdx, 0, m); rebuildLinearEdges(f); renderFlowDesigner(pane); } };
-    pane.querySelector('#nd-del').onclick = () => { if (f.nodes.length > 1) { pushUndo(); f.nodes.splice(state.selNodeIdx, 1); rebuildLinearEdges(f); state.selNodeIdx = Math.max(0, state.selNodeIdx - 1); renderFlowDesigner(pane); } };
+    pane.querySelector('#nd-label').oninput = (e) => { sel.label = e.target.value; pane.querySelector('.pv-body h2').textContent = e.target.value || 'Untitled step'; };
+    pane.querySelector('#nd-label').onchange = () => renderFlowDesigner(pane, navigate);
+    pane.querySelector('#nd-role').onchange = (e) => { pushUndo(); sel.roleRef = e.target.value; renderFlowDesigner(pane, navigate); };
+    pane.querySelector('#nd-qr').onchange = (e) => { pushUndo(); sel.qrPolicy = e.target.value; renderFlowDesigner(pane, navigate); };
+    pane.querySelector('#nd-trg').onchange = (e) => { pushUndo(); sel.postingTrigger = e.target.value || undefined; renderFlowDesigner(pane, navigate); };
+    pane.querySelector('#nd-left').onclick = () => { if (state.selNodeIdx > 0) { pushUndo(); const [m] = f.nodes.splice(state.selNodeIdx, 1); f.nodes.splice(--state.selNodeIdx, 0, m); rebuildLinearEdges(f); renderFlowDesigner(pane, navigate); } };
+    pane.querySelector('#nd-right').onclick = () => { if (state.selNodeIdx < f.nodes.length - 1) { pushUndo(); const [m] = f.nodes.splice(state.selNodeIdx, 1); f.nodes.splice(++state.selNodeIdx, 0, m); rebuildLinearEdges(f); renderFlowDesigner(pane, navigate); } };
+    pane.querySelector('#nd-del').onclick = () => { if (f.nodes.length > 1) { pushUndo(); f.nodes.splice(state.selNodeIdx, 1); rebuildLinearEdges(f); state.selNodeIdx = Math.max(0, state.selNodeIdx - 1); renderFlowDesigner(pane, navigate); } };
+
+    pane.querySelector('#fld-add').onclick = () => {
+      pushUndo();
+      selFields.push({ key: 'field_' + (selFields.length + 1), label: 'New field', type: 'text', required: false });
+      syncLegacyCustomFields(sel);
+      renderFlowDesigner(pane, navigate);
+    };
+    pane.querySelectorAll('[data-flbl]').forEach((el) => {
+      el.onchange = () => { pushUndo(); selFields[+el.dataset.flbl].label = el.value; selFields[+el.dataset.flbl].key = el.value.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'field'; syncLegacyCustomFields(sel); renderFlowDesigner(pane, navigate); };
+    });
+    pane.querySelectorAll('[data-ftype]').forEach((el) => {
+      el.onchange = () => { pushUndo(); selFields[+el.dataset.ftype].type = el.value; renderFlowDesigner(pane, navigate); };
+    });
+    pane.querySelectorAll('[data-freq]').forEach((el) => {
+      el.onchange = () => { pushUndo(); selFields[+el.dataset.freq].required = el.checked; renderFlowDesigner(pane, navigate); };
+    });
+    pane.querySelectorAll('[data-fup]').forEach((el) => {
+      el.onclick = () => { const i = +el.dataset.fup; if (i > 0) { pushUndo(); const [x] = selFields.splice(i, 1); selFields.splice(i - 1, 0, x); syncLegacyCustomFields(sel); renderFlowDesigner(pane, navigate); } };
+    });
+    pane.querySelectorAll('[data-fdel]').forEach((el) => {
+      el.onclick = () => { pushUndo(); selFields.splice(+el.dataset.fdel, 1); syncLegacyCustomFields(sel); renderFlowDesigner(pane, navigate); };
+    });
   }
 
   pane.querySelector('#fd-sim').onclick = async () => {
     try {
       const res = await api('/api/flows/simulate', { method: 'POST', body: { graph: f, context: { order: { outsource: true } } } });
-      pane.querySelector('#fd-out').innerHTML = `<pre class="code">${esc(JSON.stringify(res, null, 2))}</pre>`;
+      pane.querySelector('#fd-out').innerHTML = `<div class="pn"><b>Test run path:</b> ${res.visitedNodeIds.map((id) => esc(f.nodes.find((n) => n.id === id)?.label || id)).join(' → ')}</div>`;
     } catch (e) { toast(e.message, true); }
   };
   pane.querySelector('#fd-pub').onclick = async () => {
     try {
       const live = state.data.flows[0];
-      const docType = live?.docType || f.docType || 'PRODUCTION_ROUTING';
-      const name = live?.name || 'Custom Company Flow';
-      const res = await api('/api/flows/publish', { method: 'POST', body: { docType, name, graph: f } });
-      toast(`Published Flow v${res.flow.versionNumber}`);
-      await reloadBootstrap();
-      renderFlowDesigner(pane);
+      const res = await api('/api/flows/publish', { method: 'POST', body: { docType: live?.docType || f.docType || 'PRODUCTION_ROUTING', name: live?.name || 'My Company Flow', graph: f } });
+      toast(`Saved & published version ${res.flow.versionNumber}!`);
+      await reloadBootstrap(); renderFlowDesigner(pane, navigate);
     } catch (e) { toast(e.message, true); }
   };
   pane.querySelectorAll('[data-revert]').forEach((b) => {
@@ -170,9 +421,8 @@ export function renderFlowDesigner(pane) {
       try {
         const res = await api(`/api/flows/${b.dataset.revert}/revert`, { method: 'POST' });
         state.draftFlow = structuredClone(res.flow.graph);
-        toast(`Reverted as new LIVE v${res.flow.versionNumber}`);
-        await reloadBootstrap();
-        renderFlowDesigner(pane);
+        toast(`Restored as active version ${res.flow.versionNumber}!`);
+        await reloadBootstrap(); renderFlowDesigner(pane, navigate);
       } catch (e) { toast(e.message, true); }
     };
   });

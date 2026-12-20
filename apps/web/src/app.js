@@ -3,7 +3,7 @@ import { esc, toast } from './components/ui.js';
 import { renderLogin } from './pages/auth.js';
 import { renderSetup } from './pages/setup.js';
 import { renderHome } from './pages/home.js';
-import { renderFlowDesigner } from './pages/flow-designer.js';
+import { renderFlowDesigner, DEFAULT_MENU } from './pages/flow-designer.js';
 import { renderMasters } from './pages/masters.js';
 import { renderBuying } from './pages/buying.js';
 import { renderStock } from './pages/stock.js';
@@ -39,6 +39,15 @@ function renderApp() {
   }
   const active = state.data.companies.find((c) => c.id === state.data.activeCompanyId) || state.data.companies[0];
   const tab = currentTab();
+  const savedMenu = active?.policies?.menuConfig;
+  const menuList = Array.isArray(savedMenu) && savedMenu.length > 0
+    ? [...savedMenu, ...DEFAULT_MENU.filter((d) => !savedMenu.some((s) => s.key === d.key))]
+    : DEFAULT_MENU;
+  const visibleLinks = menuList
+    .filter((m) => m.visible && ROUTES[m.key])
+    .map((m) => `<a data-nav="${m.key}" class="${m.key === 'flow' ? 'fd ' : ''}${tab === m.key ? 'on' : ''}">${esc(m.label)}</a>`)
+    .join('');
+
   root.innerHTML = `
     <div class="app">
       <aside class="sb">
@@ -47,22 +56,7 @@ function renderApp() {
           <div class="sm mu">Code: ${esc(active.companyCode)}</div>
           <select id="co-sw">${state.data.companies.map((c) => `<option value="${c.id}" ${c.id === state.data.activeCompanyId ? 'selected' : ''}>${esc(c.legalName)}</option>`).join('')}</select>
         </div>
-        <a data-nav="home" class="${tab==='home'?'on':''}">Home</a>
-        <a data-nav="flow" class="fd ${tab==='flow'?'on':''}">Flow Designer (DAG)</a>
-        <div class="sb-group">Operations</div>
-        <a data-nav="masters" class="${tab==='masters'?'on':''}">Masters &amp; UoM</a>
-        <a data-nav="buying" class="${tab==='buying'?'on':''}">Buying &amp; QR Gate</a>
-        <a data-nav="stock" class="${tab==='stock'?'on':''}">Stock &amp; Traceability</a>
-        <a data-nav="jobwork" class="${tab==='jobwork'?'on':''}">Outside / Job Work</a>
-        <a data-nav="selling" class="${tab==='selling'?'on':''}">Production &amp; Sales</a>
-        <div class="sb-group">Finance &amp; Builders</div>
-        <a data-nav="money" class="${tab==='money'?'on':''}">Money &amp; Statements</a>
-        <a data-nav="depth" class="${tab==='depth'?'on':''}">Assets, Budgets &amp; Bank</a>
-        <a data-nav="reports" class="${tab==='reports'?'on':''}">PDF &amp; Tally Import</a>
-        <div class="sb-group">Admin</div>
-        <a data-nav="setup" class="${tab==='setup'?'on':''}">+ Setup Wizard</a>
-        <a data-nav="team" class="${tab==='team'?'on':''}">Team &amp; Sessions</a>
-        <a data-nav="settings" class="${tab==='settings'?'on':''}">Policies, Backup &amp; Audit</a>
+        ${visibleLinks}
         <div class="sp"></div>
         <div class="sm mu" style="padding:8px 10px">${esc(state.data.user.fullName)}<br/>${esc(state.data.user.roleName)}</div>
         <a id="logout-btn">Sign out</a>

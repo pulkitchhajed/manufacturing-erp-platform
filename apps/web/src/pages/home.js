@@ -11,17 +11,17 @@ export function renderHome(pane, navigate) {
 
   pane.innerHTML = `
     <div class="hd">
-      <div><h1>Good morning, ${esc(d.user.fullName.split(' ')[0])}</h1><p class="mu">PRD v4.0 Production Workspace · Multi-entity · Mandatory QR + Typed Qty</p></div>
+      <div><h1>Welcome, ${esc(d.user.fullName.split(' ')[0])}</h1><p class="mu">Everything you buy, make, send out, sell, and count — in one calm place.</p></div>
       <div class="row">
-        <button class="btn" id="h-setup">+ Add Entity</button>
-        <button class="btn p" id="h-flow">Open Flow Designer</button>
+        <button class="btn" id="h-setup">+ Add company</button>
+        <button class="btn p" id="h-flow">Design your flow</button>
       </div>
     </div>
     <div class="g c4">
-      <div class="pn kpi"><span class="mu sm">Sales Revenue</span><b>${fmtInr(pl.sales)}</b></div>
-      <div class="pn kpi"><span class="mu sm">Gross Profit</span><b>${fmtInr(pl.grossProfit)}</b></div>
-      <div class="pn kpi"><span class="mu sm">Active QR Labels / Open JW</span><b>${d.labels.length} / ${openJw}</b></div>
-      <div class="pn kpi"><span class="mu sm">Ledger Invariant</span><b><span class="tg ${chk.debitsEqualCredits ? 'ok' : 'er'}">${chk.debitsEqualCredits ? 'Dr = Cr OK' : 'MISMATCH'}</span></b></div>
+      <div class="pn kpi"><span class="mu sm">Sales</span><b>${fmtInr(pl.sales)}</b></div>
+      <div class="pn kpi"><span class="mu sm">Gross profit</span><b>${fmtInr(pl.grossProfit)}</b></div>
+      <div class="pn kpi"><span class="mu sm">QR labels / Outside work</span><b>${d.labels.length} / ${openJw}</b></div>
+      <div class="pn kpi"><span class="mu sm">Books balance</span><b><span class="tg ${chk.debitsEqualCredits ? 'ok' : 'er'}">${chk.debitsEqualCredits ? 'All balanced' : 'Check books'}</span></b></div>
     </div>
     ${pendingSup || pendingDel ? `
       <div class="pn" style="border:1px solid #e7c27d;background:#fffbf0">
