@@ -1296,4 +1296,290 @@ export class ErpService {
       }));
     return { itc04Warnings, qcQueue: staleQc };
   }
+
+  // ---------------------------------------------------------------------------
+  // 9. Production-Complete CRUD, Vouchers, Ledgers, Ageing, Stock, Trace & Reports
+  // ---------------------------------------------------------------------------
+  createItem(ctx: SessionRecord, input: {
+    sku: string; name: string; itemType: 'RAW_MATERIAL'|'SEMI_FINISHED'|'FINISHED'|'PACKING'|'CONSUMABLE'|'SCRAP'|'SERVICE'|'TRADING';
+    hsnSacCode: string; gstRatePct: number; primaryUom: string; dualUomEnabled?: boolean; secondaryUom?: string;
+    nominalConvFactor?: number; costingMethod?: 'WEIGHTED_AVG'|'FIFO'|'SPECIFIC_BATCH'|'STANDARD'|'JOB_PROCESS';
+    standardCostInr?: number; reorderLevel?: number;
+  }) {
+    if (this.db.items.some((i) => i.companyId === ctx.activeCompanyId && i.sku.toLowerCase() === input.sku.trim().toLowerCase())) {
+      throw new ErpError(409, 'DUPLICATE_SKU', `SKU '${input.sku}' already exists.`);
+    }
+    const item = {
+      id: randomUUID(), tenantId: ctx.tenantId, companyId: ctx.activeCompanyId,
+      sku: input.sku.trim().toUpperCase(), name: input.name.trim(), itemType: input.itemType,
+      hsnSacCode: input.hsnSacCode || '', gstRatePct: input.gstRatePct ?? 18,
+      primaryUom: input.primaryUom || 'pcs', dualUomEnabled: Boolean(input.dualUomEnabled),
+      secondaryUom: input.secondaryUom, nominalConvFactor: input.nominalConvFactor,
+      costingMethod: input.costingMethod ?? 'WEIGHTED_AVG', standardCostInr: input.standardCostInr ?? 0,
+      reorderLevel: input.reorderLevel ?? 0,
+    };
+    this.db.items.push(item);
+    return item;
+  }
+
+  createParty(ctx: SessionRecord, input: {
+    partyType: 'SUPPLIER'|'CUSTOMER'|'JOB_WORKER'|'TRANSPORTER'|'BOTH';
+    name: string; gstin?: string; email?: string; phone?: string; paymentTermsDays?: number;
+    msmeCategory?: 'NONE'|'MICRO'|'SMALL'|'MEDIUM'; udyamNumber?: string; msmeWrittenAgreement?: boolean;
+    isTrustedQcExempt?: boolean; bankDetails?: string;
+  }) {
+    const party = {
+      id: randomUUID(), tenantId: ctx.tenantId, companyId: ctx.activeCompanyId,
+      partyType: input.partyType, name: input.name.trim(), gstin: input.gstin || undefined,
+      email: input.email || undefined, phone: input.phone || undefined,
+      paymentTermsDays: input.paymentTermsDays ?? 30, msmeCategory: input.msmeCategory ?? 'NONE',
+      udyamNumber: input.udyamNumber || undefined, msmeWrittenAgreement: Boolean(input.msmeWrittenAgreement),
+      isTrustedQcExempt: Boolean(input.isTrustedQcExempt), bankDetails: input.bankDetails || undefined,
+    };
+    this.db.parties.push(party);
+    return party;
+  }
+
+  createCustomUom(input: { code: string; label: string; category: 'WEIGHT'|'LENGTH'|'AREA'|'VOLUME'|'COUNT'|'PACKAGING'|'TIME'; baseFactor?: number; decimalPrec?: number }) {
+    if (this.db.allUoms().some((u) => u.code.toLowerCase() === input.code.trim().toLowerCase())) {
+      throw new ErpError(409, 'DUPLICATE_UOM', `UoM '${input.code}' already exists.`);
+    }
+    const uom = { code: input.code.trim(), label: input.label.trim(), category: input.category, baseFactor: input.baseFactor ?? 1, decimalPrec: input.decimalPrec ?? 2 };
+    this.db.customUoms.push(uom);
+    return uom;
+  }
+
+  updateCompanyProfileAndPolicies(ctx: SessionRecord, input: {
+    displayName?: string; gstin?: string; address?: string; bankDetails?: string; whatWeMake?: string;
+    policies?: Partial<CompanyEntity['policies']>;
+  }) {
+    const c = this.getCompany(ctx);
+    if (input.displayName !== undefined) c.displayName = input.displayName;
+    if (input.gstin !== undefined) c.gstin = input.gstin || null;
+    if (input.address !== undefined) c.address = input.address;
+    if (input.bankDetails !== undefined) c.bankDetails = input.bankDetails;
+    if (input.whatWeMake !== undefined) c.whatWeMake = input.whatWeMake;
+    if (input.policies) c.policies = { ...c.policies, ...input.policies };
+    this.db.audit.append({
+      tenantId: ctx.tenantId, companyId: c.id, actorType: 'TENANT_USER', actorId: ctx.userId,
+      action: 'COMPANY_POLICY_UPDATED', entityType: 'COMPANY', entityId: c.id, newValues: input,
+    });
+    return c;
+  }
+
+  createLocationBin(ctx: SessionRecord, input: { plantId?: string; code: string; name: string; stageBucket: 'RAW_STORE'|'WIP'|'FG_STORE'|'QC_HOLD'|'REJECTED'|'SCRAP'|'JOB_WORK' }) {
+    const plantId = input.plantId ?? this.db.plants.find((p) => p.companyId === ctx.activeCompanyId)?.id;
+    if (!plantId) throw new ErpError(404, 'PLANT_NOT_FOUND', 'Plant not found.');
+    const loc = {
+      id: randomUUID(), tenantId: ctx.tenantId, companyId: ctx.activeCompanyId, plantId,
+      code: input.code.trim().toUpperCase(), name: input.name.trim(), stageBucket: input.stageBucket,
+      binQrCode: `BIN:${ctx.activeCompanyId.slice(0, 6)}:${input.code.trim().toUpperCase()}`,
+    };
+    this.db.locations.push(loc);
+    return loc;
+  }
+
+  changeOwnPassword(ctx: SessionRecord, oldPassword: string, newPassword: string) {
+    const user = this.db.users.find((u) => u.id === ctx.userId);
+    if (!user || !verifyPassword(oldPassword, user.passwordHash)) {
+      throw new ErpError(401, 'INVALID_OLD_PASSWORD', 'Current password is incorrect.');
+    }
+    user.passwordHash = hashPassword(newPassword);
+    this.db.audit.append({
+      tenantId: ctx.tenantId, companyId: ctx.activeCompanyId, actorType: 'TENANT_USER', actorId: user.id,
+      action: 'PASSWORD_CHANGED', entityType: 'USER', entityId: user.id,
+    });
+    return { ok: true };
+  }
+
+  updateUserAccess(ctx: SessionRecord, targetUserId: string, input: {
+    roleName?: string; actions?: Partial<Record<string, RbacAction[]>>; hiddenFields?: string[];
+    allowedCompanyIds?: string[]; status?: 'ACTIVE'|'DISABLED';
+  }) {
+    const target = this.db.users.find((u) => u.id === targetUserId && u.tenantId === ctx.tenantId);
+    if (!target) throw new ErpError(404, 'USER_NOT_FOUND', 'User not found.');
+    if (target.scopeType === 'TENANT_OWNER' && input.status === 'DISABLED') {
+      throw new ErpError(409, ErrorCode.TENANT_OWNER_IMMUTABLE, 'Tenant Owner cannot be disabled.');
+    }
+    if (input.roleName) target.roleName = input.roleName;
+    if (input.actions) target.actions = input.actions;
+    if (input.hiddenFields) target.hiddenFields = input.hiddenFields;
+    if (input.allowedCompanyIds) target.allowedCompanyIds = input.allowedCompanyIds;
+    if (input.status && target.scopeType !== 'TENANT_OWNER') target.status = input.status;
+    this.db.audit.append({
+      tenantId: ctx.tenantId, companyId: ctx.activeCompanyId, actorType: 'TENANT_USER', actorId: ctx.userId,
+      action: 'USER_ACCESS_UPDATED', entityType: 'USER', entityId: target.id, newValues: input,
+    });
+    return { ...target, passwordHash: undefined };
+  }
+
+  revertFlowToVersion(ctx: SessionRecord, versionId: string) {
+    const old = this.db.flowVersions.find((f) => f.id === versionId && f.companyId === ctx.activeCompanyId);
+    if (!old) throw new ErpError(404, 'FLOW_NOT_FOUND', 'Flow version not found.');
+    return this.publishFlow(ctx, { docType: old.docType, name: old.name, graph: structuredClone(old.graph) });
+  }
+
+  createSalesOrder(ctx: SessionRecord, input: { partyId: string; itemId: string; qty: number; rate: number; gstRatePct?: number }) {
+    const gstRate = input.gstRatePct ?? 18;
+    const taxable = roundMoney(input.qty * input.rate);
+    const tax = roundMoney((taxable * gstRate) / 100);
+    const so: DocumentEntity = {
+      id: randomUUID(), tenantId: ctx.tenantId, companyId: ctx.activeCompanyId,
+      docType: 'SALES_ORDER', docNumber: this.db.nextDocNumber(ctx.activeCompanyId, 'SO', 'SALES_ORDER'),
+      docDate: new Date().toISOString().slice(0, 10), partyId: input.partyId, status: 'CONFIRMED',
+      taxableTotal: taxable, taxTotal: tax, grandTotal: roundMoney(taxable + tax), paidAmount: 0,
+      lines: [{ itemId: input.itemId, qty: input.qty, rate: input.rate, gstRatePct: gstRate }], meta: {}, createdAt: new Date().toISOString(),
+    };
+    this.db.documents.push(so);
+    return so;
+  }
+
+  postManualVoucher(ctx: SessionRecord, input: {
+    voucherType: 'PAYMENT'|'RECEIPT'|'JOURNAL'|'CONTRA';
+    date?: string; narration: string;
+    lines: Array<{ account: string; partyId?: string; costCentre?: string; debit: number; credit: number }>;
+  }) {
+    const prefix = input.voucherType === 'PAYMENT' ? 'PV' : input.voucherType === 'RECEIPT' ? 'RV' : input.voucherType === 'CONTRA' ? 'CV' : 'JV';
+    return this.postJournal(ctx, { voucherType: input.voucherType, prefix, date: input.date, narration: input.narration, lines: input.lines });
+  }
+
+  recordPartyPayment(ctx: SessionRecord, input: { docId: string; amount: number; mode: string; reference?: string; date?: string }) {
+    const doc = this.db.documents.find((d) => d.id === input.docId && d.companyId === ctx.activeCompanyId);
+    if (!doc) throw new ErpError(404, 'DOC_NOT_FOUND', 'Document not found.');
+    const remaining = roundMoney(doc.grandTotal - doc.paidAmount);
+    if (input.amount <= 0 || input.amount > remaining) {
+      throw new ErpError(422, 'INVALID_PAYMENT_AMOUNT', `Payment must be between 0.01 and ₹${remaining}.`);
+    }
+    doc.paidAmount = roundMoney(doc.paidAmount + input.amount);
+    if (doc.paidAmount >= doc.grandTotal) doc.status = 'PAID';
+    const isReceipt = doc.docType === 'TAX_INVOICE';
+    const journal = this.postJournal(ctx, {
+      documentId: doc.id,
+      voucherType: isReceipt ? 'RECEIPT' : 'PAYMENT',
+      prefix: isReceipt ? 'RV' : 'PV',
+      date: input.date,
+      narration: `${isReceipt ? 'Receipt' : 'Payment'} ${input.mode} ${input.reference ?? ''} against ${doc.docNumber}`,
+      lines: isReceipt
+        ? [{ account: 'BANK_MAIN', debit: input.amount, credit: 0 }, { account: 'AR_CUSTOMER', debit: 0, credit: input.amount, partyId: doc.partyId }]
+        : [{ account: 'AP_SUPPLIER', debit: input.amount, credit: 0, partyId: doc.partyId }, { account: 'BANK_MAIN', debit: 0, credit: input.amount }],
+    });
+    return { doc, remainingAfter: roundMoney(doc.grandTotal - doc.paidAmount), journal };
+  }
+
+  createCreditOrDebitNote(ctx: SessionRecord, input: {
+    noteType: 'CREDIT_NOTE'|'DEBIT_NOTE'; sourceInvoiceId?: string; partyId: string;
+    taxableAmount: number; gstRatePct: number; reason: string;
+  }) {
+    const tax = roundMoney((input.taxableAmount * input.gstRatePct) / 100);
+    const total = roundMoney(input.taxableAmount + tax);
+    const note: DocumentEntity = {
+      id: randomUUID(), tenantId: ctx.tenantId, companyId: ctx.activeCompanyId,
+      docType: input.noteType, docNumber: this.db.nextDocNumber(ctx.activeCompanyId, input.noteType === 'CREDIT_NOTE' ? 'CN' : 'DN', input.noteType),
+      docDate: new Date().toISOString().slice(0, 10), partyId: input.partyId, sourceDocId: input.sourceInvoiceId, status: 'POSTED',
+      taxableTotal: input.taxableAmount, taxTotal: tax, grandTotal: total, paidAmount: 0, lines: [], meta: { reason: input.reason }, createdAt: new Date().toISOString(),
+    };
+    this.db.documents.push(note);
+    const journal = this.postJournal(ctx, {
+      documentId: note.id, voucherType: 'JOURNAL', prefix: input.noteType === 'CREDIT_NOTE' ? 'CN' : 'DN',
+      narration: `${input.noteType} ${note.docNumber}: ${input.reason}`,
+      lines: input.noteType === 'CREDIT_NOTE'
+        ? [{ account: 'SALES_RETURN', debit: input.taxableAmount, credit: 0 }, { account: 'GST_OUTPUT', debit: tax, credit: 0 }, { account: 'AR_CUSTOMER', debit: 0, credit: total, partyId: input.partyId }]
+        : [{ account: 'AP_SUPPLIER', debit: total, credit: 0, partyId: input.partyId }, { account: 'PURCHASE_RETURN', debit: 0, credit: input.taxableAmount }, { account: 'GST_INPUT', debit: 0, credit: tax }],
+    });
+    return { note, journal };
+  }
+
+  getPartyLedger(ctx: SessionRecord, partyId: string) {
+    let running = 0;
+    const rows: Array<{ date: string; entryNumber: string; narration: string; debit: number; credit: number; balance: number }> = [];
+    for (const je of this.db.journals.filter((j) => j.companyId === ctx.activeCompanyId)) {
+      for (const l of je.lines) {
+        if (l.partyId !== partyId) continue;
+        running = roundMoney(running + l.debit - l.credit);
+        rows.push({ date: je.entryDate, entryNumber: je.entryNumber, narration: je.narration, debit: l.debit, credit: l.credit, balance: running });
+      }
+    }
+    return { partyId, party: this.db.parties.find((p) => p.id === partyId), closingBalance: running, rows };
+  }
+
+  getOutstandingAndAgeing(ctx: SessionRecord) {
+    const today = Date.now();
+    const build = (docType: 'TAX_INVOICE'|'PURCHASE_BILL') =>
+      this.db.documents
+        .filter((d) => d.companyId === ctx.activeCompanyId && d.docType === docType && d.grandTotal - d.paidAmount > 0.01)
+        .map((d) => {
+          const party = this.db.parties.find((p) => p.id === d.partyId);
+          const msme = party ? computeMsmeDueDate(d.docDate, party.msmeCategory, party.msmeWrittenAgreement, party.paymentTermsDays) : null;
+          const dueMs = new Date(`${msme?.dueDateIso ?? d.docDate}T00:00:00Z`).getTime();
+          const daysOverdue = Math.max(0, Math.floor((today - dueMs) / (1000 * 60 * 60 * 24)));
+          return {
+            docId: d.id, docNumber: d.docNumber, partyId: d.partyId, partyName: party?.name ?? 'Unknown',
+            docDate: d.docDate, dueDate: msme?.dueDateIso ?? d.docDate, daysOverdue,
+            outstanding: roundMoney(d.grandTotal - d.paidAmount),
+            msmeCategory: party?.msmeCategory ?? 'NONE', msmeWarning: Boolean(msme?.msmeApplicable),
+          };
+        });
+    const receivables = build('TAX_INVOICE');
+    const payables = build('PURCHASE_BILL');
+    return {
+      receivables, payables,
+      totalReceivable: roundMoney(receivables.reduce((s, r) => s + r.outstanding, 0)),
+      totalPayable: roundMoney(payables.reduce((s, p) => s + p.outstanding, 0)),
+    };
+  }
+
+  transferStockWithQr(ctx: SessionRecord, input: {
+    itemId: string; batchCode: string; toLocationId: string; qty: number;
+    scannedPayload?: string; typedQty?: number; isOverride?: boolean; overrideReason?: string; overridePhotoRef?: string;
+  }) {
+    const gate = this.requireQrGate(ctx, {
+      expectedItemId: input.itemId, scannedPayload: input.scannedPayload, typedQty: input.typedQty,
+      isOverride: input.isOverride, overrideReason: input.overrideReason, overridePhotoRef: input.overridePhotoRef,
+      consumeQty: false,
+    });
+    const fromLocId = gate.label?.locationId ?? this.db.findLocation(ctx.activeCompanyId, 'RAW_STORE')!.id;
+    const toLoc = this.db.locations.find((l) => l.id === input.toLocationId && l.companyId === ctx.activeCompanyId);
+    if (!toLoc) throw new ErpError(404, 'LOCATION_NOT_FOUND', 'Destination bin not found.');
+    this.db.addStockBalance(ctx.tenantId, ctx.activeCompanyId, fromLocId, input.itemId, input.batchCode, -gate.qty, 0);
+    this.db.addStockBalance(ctx.tenantId, ctx.activeCompanyId, toLoc.id, input.itemId, input.batchCode, gate.qty, 0);
+    if (gate.label) gate.label.locationId = toLoc.id;
+    return { ok: true, fromLocationId: fromLocId, toLocationId: toLoc.id, qty: gate.qty, scanProof: gate.proof };
+  }
+
+  getBatchGenealogy(ctx: SessionRecord, batchCode: string) {
+    return {
+      batchCode,
+      labels: this.db.labels.filter((l) => l.companyId === ctx.activeCompanyId && l.batchCode === batchCode),
+      stageMovements: this.db.stageMovements.filter((m) => m.companyId === ctx.activeCompanyId && m.batchCode === batchCode),
+      jobWorkChallans: this.db.jobWorkChallans.filter((j) => j.companyId === ctx.activeCompanyId && j.batchCode === batchCode),
+    };
+  }
+
+  createSavedReport(ctx: SessionRecord, input: { reportName: string; docType: string; requiredFields: string[]; groupBy?: string }) {
+    const r = { id: randomUUID(), tenantId: ctx.tenantId, companyId: ctx.activeCompanyId, ...input, createdAt: new Date().toISOString() };
+    this.db.savedReports.push(r);
+    return r;
+  }
+
+  commitCsvImport(ctx: SessionRecord, payload: string) {
+    const dry = this.dryRunImport(ctx, payload);
+    if (!dry.canCommit) {
+      throw new ErpError(422, 'IMPORT_HAS_ERRORS', `${dry.errorRows.length} error row(s) must be fixed before committing.`);
+    }
+    const created: string[] = [];
+    for (const row of dry.validRows) {
+      if (row.kind === 'ITEM_CSV') {
+        const [sku = '', ...rest] = row.name.split(':');
+        const item = this.createItem(ctx, {
+          sku: sku.trim(), name: rest.join(':').trim(), itemType: 'RAW_MATERIAL', hsnSacCode: '', gstRatePct: 18,
+          primaryUom: row.uom ?? 'pcs', standardCostInr: row.rate ?? 0,
+        });
+        created.push(item.sku);
+      } else if (row.kind === 'TALLY_LEDGER') {
+        const p = this.createParty(ctx, { partyType: 'BOTH', name: row.name, gstin: row.gstin });
+        created.push(p.name);
+      }
+    }
+    return { committedCount: created.length, created };
+  }
 }

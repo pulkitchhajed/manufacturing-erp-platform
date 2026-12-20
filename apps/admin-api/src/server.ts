@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verifyPassword } from '../../../packages/platform-core/src/index.ts';
+import { hashPassword, verifyPassword } from '../../../packages/platform-core/src/index.ts';
+import { generateCompanyCode } from '../../../packages/shared-types/src/index.ts';
 import {
   calculateSaasQuote,
   type CompanyUsageSnapshot,
@@ -26,12 +27,26 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown, extra
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
     ...extra,
   });
   res.end(JSON.stringify(body));
+}
+
+function serveAdminAsset(res: http.ServerResponse, reqPath: string): boolean {
+  const safeRel = reqPath.replace(/^\/+/, '');
+  if (safeRel.includes('..')) return false;
+  const fullPath = join(ADMIN_WEB_DIR, safeRel);
+  if (!fullPath.startsWith(ADMIN_WEB_DIR) || !existsSync(fullPath)) return false;
+  const ext = fullPath.split('.').pop()?.toLowerCase();
+  const mime = ext === 'js' ? 'application/javascript; charset=utf-8' : ext === 'css' ? 'text/css; charset=utf-8' : 'text/html; charset=utf-8';
+  res.writeHead(200, { 'Content-Type': mime, 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
+  res.end(readFileSync(fullPath));
+  return true;
 }
 
 /**
@@ -59,12 +74,10 @@ export function createAdminApiServer(db: ErpDatabase = createSeededDatabase()) {
 
     try {
       if (req.method === 'GET' && (path === '/' || path === '/admin')) {
-        const htmlPath = join(ADMIN_WEB_DIR, 'index.html');
-        if (existsSync(htmlPath)) {
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(readFileSync(htmlPath, 'utf8'));
-          return;
-        }
+        if (serveAdminAsset(res, 'index.html')) return;
+      }
+      if (req.method === 'GET' && path.startsWith('/src/')) {
+        if (serveAdminAsset(res, path)) return;
       }
       if (req.method === 'GET' && path === '/health') {
         sendJson(res, 200, { status: 'ok', service: 'super-admin-control-plane' });
@@ -157,8 +170,66 @@ export function createAdminApiServer(db: ErpDatabase = createSeededDatabase()) {
       if (req.method === 'POST' && path === '/admin/plans') {
         const body = await readJson(req);
         const plan = body as unknown as SaasPlanConfig;
-        db.saasPlans.push(plan);
+        const idx = db.saasPlans.findIndex((p) => p.planCode === plan.planCode);
+        if (idx >= 0) db.saasPlans[idx] = plan;
+        else db.saasPlans.push(plan);
         sendJson(res, 201, plan);
+        return;
+      }
+
+      // Create new Tenant + First Company + Tenant Owner credentials (SA-10!)
+      if (req.method === 'POST' && path === '/admin/tenants') {
+        const body = await readJson(req);
+        const legalName = String(body['legalName'] ?? '').trim();
+        const ownerEmail = String(body['ownerEmail'] ?? '').trim().toLowerCase();
+        const ownerName = String(body['ownerName'] ?? '').trim();
+        const ownerPassword = String(body['ownerPassword'] ?? '');
+        if (!legalName || !ownerEmail || !ownerName || ownerPassword.length < 8) {
+          sendJson(res, 400, { error: 'INVALID_TENANT_INPUT', message: 'legalName, ownerEmail, ownerName, and 8+ char ownerPassword required.' });
+          return;
+        }
+        const tenantId = randomUUID();
+        const companyId = randomUUID();
+        const companyCode = generateCompanyCode(legalName, new Set(db.companies.map((c) => c.companyCode)));
+        db.tenants.push({ id: tenantId, name: legalName, status: 'ACTIVE', createdAt: new Date().toISOString() });
+        db.companies.push({
+          id: companyId, tenantId, companyCode, legalName, displayName: legalName, whatWeMake: String(body['whatWeMake'] ?? ''),
+          gstin: body['gstin'] ? String(body['gstin']) : null, fyStartMonth: 4, address: '', bankDetails: '',
+          policies: {
+            negativeStockPolicy: 'BLOCK', enableDualUom: false, freightAllocationBasis: 'VALUE',
+            freightAllocateOver: 'RECEIVED_QTY', tdsTimingPolicy: 'CREDIT_OR_PAYMENT_EARLIER',
+            scrapValuationMode: 'NRV_REDUCE_WIP', qrMandatoryAlways: true, allowSupervisorQrOverride: true,
+          },
+          status: 'ACTIVE', createdAt: new Date().toISOString(),
+        });
+        const plantId = randomUUID();
+        db.plants.push({ id: plantId, tenantId, companyId, code: 'P1', name: 'Main Plant' });
+        db.ensureVirtualLocations(tenantId, companyId, plantId);
+        const ownerId = randomUUID();
+        db.users.push({
+          id: ownerId, tenantId, primaryCompanyId: companyId, scopeType: 'TENANT_OWNER',
+          email: ownerEmail, fullName: ownerName, passwordHash: hashPassword(ownerPassword),
+          roleName: 'Tenant Owner', allowedCompanyIds: [companyId], plantIds: [], warehouseIds: [],
+          actions: { '*': ['VIEW', 'CREATE', 'EDIT', 'SUBMIT', 'APPROVE', 'CANCEL', 'AMEND', 'EXPORT', 'PRINT', 'SHARE', 'QR_OVERRIDE'] },
+          hiddenFields: [], status: 'ACTIVE', failedLoginCount: 0, createdAt: new Date().toISOString(),
+        });
+        db.bumpMeter(companyId, tenantId, 'documentsCount', 0);
+        sendJson(res, 201, { tenantId, companyId, companyCode, ownerId, ownerEmail });
+        return;
+      }
+
+      // Suspend / Activate company (SA-06)
+      if (req.method === 'POST' && path.startsWith('/admin/companies/') && path.endsWith('/status')) {
+        const cid = path.split('/')[3]!;
+        const body = await readJson(req);
+        const company = db.companies.find((c) => c.id === cid);
+        if (!company) {
+          sendJson(res, 404, { error: 'COMPANY_NOT_FOUND' });
+          return;
+        }
+        const st = body['status'] === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE';
+        company.status = st;
+        sendJson(res, 200, { companyId: cid, status: st });
         return;
       }
 

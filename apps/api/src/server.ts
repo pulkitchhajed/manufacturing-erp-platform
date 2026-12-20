@@ -32,12 +32,37 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown, extra
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'same-origin',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Company-Id',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     ...extraHeaders,
   });
   res.end(JSON.stringify(body));
+}
+
+function serveStaticAsset(res: http.ServerResponse, baseDir: string, reqPath: string): boolean {
+  const safeRel = reqPath.replace(/^\/+/, '');
+  if (safeRel.includes('..')) return false;
+  const fullPath = join(baseDir, safeRel);
+  if (!fullPath.startsWith(baseDir) || !existsSync(fullPath)) return false;
+  const ext = fullPath.split('.').pop()?.toLowerCase();
+  const mime =
+    ext === 'js' || ext === 'mjs' ? 'application/javascript; charset=utf-8'
+    : ext === 'css' ? 'text/css; charset=utf-8'
+    : ext === 'json' ? 'application/json; charset=utf-8'
+    : ext === 'html' ? 'text/html; charset=utf-8'
+    : ext === 'svg' ? 'image/svg+xml'
+    : 'application/octet-stream';
+  res.writeHead(200, {
+    'Content-Type': mime,
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Cache-Control': ext === 'html' ? 'no-cache' : 'public, max-age=300',
+  });
+  res.end(readFileSync(fullPath));
+  return true;
 }
 
 function buildOpenApiSpec() {
@@ -102,14 +127,12 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
     const path = url.pathname;
 
     try {
-      // Serve Tenant Web UI shell
+      // Serve modular Tenant Web UI & static JS/CSS/manifest assets
       if (req.method === 'GET' && (path === '/' || path === '/app')) {
-        const htmlPath = join(WEB_DIR, 'index.html');
-        if (existsSync(htmlPath)) {
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(readFileSync(htmlPath, 'utf8'));
-          return;
-        }
+        if (serveStaticAsset(res, WEB_DIR, 'index.html')) return;
+      }
+      if (req.method === 'GET' && (path.startsWith('/src/') || path === '/manifest.json')) {
+        if (serveStaticAsset(res, WEB_DIR, path)) return;
       }
       if (req.method === 'GET' && path === '/health') {
         sendJson(res, 200, { status: 'ok', service: 'tenant-api', auditIntegrity: db.audit.verifyIntegrity() });
@@ -192,6 +215,8 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
           stockBalances: db.stockBalances.filter((s) => s.companyId === session.activeCompanyId),
           stageMovements: db.stageMovements.filter((s) => s.companyId === session.activeCompanyId),
           boms: db.boms.filter((b) => b.companyId === session.activeCompanyId),
+          locations: db.locations.filter((l) => l.companyId === session.activeCompanyId),
+          plants: db.plants.filter((p) => p.companyId === session.activeCompanyId),
           statements: svc.getFinancialStatements(session),
           supportRequests: db.supportRequests.filter((r) => r.tenantId === session.tenantId),
           deletionRequests: db.deletionRequests.filter((r) => r.tenantId === session.tenantId),
@@ -202,6 +227,95 @@ export function createTenantApiServer(db: ErpDatabase = createSeededDatabase()) 
       if (req.method === 'POST' && path === '/api/auth/logout') {
         db.sessions.revokeById(session.id);
         sendJson(res, 200, { ok: true }, { 'Set-Cookie': 'erp_sess=; HttpOnly; Max-Age=0; Path=/' });
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/auth/change-password') {
+        const body = await readJson(req);
+        reply(200, svc.changeOwnPassword(session, String(body['oldPassword'] ?? ''), String(body['newPassword'] ?? '')));
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/auth/sessions') {
+        reply(200, db.sessions.listActiveForTenant(session.tenantId).map((s) => ({
+          id: s.id, userId: s.userId, clientType: s.clientType, ip: s.ip, lastActiveAt: s.lastActiveAt, expiresAt: s.expiresAt,
+        })));
+        return;
+      }
+      if (req.method === 'POST' && path.startsWith('/api/auth/sessions/') && path.endsWith('/revoke')) {
+        const sid = path.split('/')[4]!;
+        reply(200, { ok: db.sessions.revokeById(sid) });
+        return;
+      }
+      if (req.method === 'PUT' && path === '/api/companies/profile') {
+        reply(200, svc.updateCompanyProfileAndPolicies(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/locations') {
+        reply(201, svc.createLocationBin(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/items') {
+        reply(201, svc.createItem(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/parties') {
+        reply(201, svc.createParty(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/uoms') {
+        reply(201, svc.createCustomUom((await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'PUT' && path.startsWith('/api/users/') && !path.endsWith('/disable')) {
+        const id = path.split('/')[3]!;
+        reply(200, svc.updateUserAccess(session, id, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path.startsWith('/api/flows/') && path.endsWith('/revert')) {
+        const id = path.split('/')[3]!;
+        reply(201, svc.revertFlowToVersion(session, id));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/sales-orders') {
+        reply(201, svc.createSalesOrder(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/vouchers') {
+        reply(201, svc.postManualVoucher(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/payments') {
+        reply(201, svc.recordPartyPayment(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/credit-debit-notes') {
+        reply(201, svc.createCreditOrDebitNote(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'GET' && path.startsWith('/api/ledger/party/')) {
+        const pid = path.split('/')[4]!;
+        reply(200, svc.getPartyLedger(session, pid));
+        return;
+      }
+      if (req.method === 'GET' && path === '/api/outstanding') {
+        reply(200, svc.getOutstandingAndAgeing(session));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/stock/transfer') {
+        reply(200, svc.transferStockWithQr(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'GET' && path.startsWith('/api/trace/')) {
+        const batch = decodeURIComponent(path.slice('/api/trace/'.length));
+        reply(200, svc.getBatchGenealogy(session, batch));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/reports') {
+        reply(201, svc.createSavedReport(session, (await readJson(req)) as any));
+        return;
+      }
+      if (req.method === 'POST' && path === '/api/import/commit') {
+        const body = await readJson(req);
+        reply(201, svc.commitCsvImport(session, String(body['payload'] ?? '')));
         return;
       }
       if (req.method === 'GET' && path === '/api/companies') {

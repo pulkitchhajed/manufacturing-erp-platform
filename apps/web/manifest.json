@@ -1,0 +1,8 @@
+{
+  "name": "Manufacturing ERP",
+  "short_name": "MfgERP",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fafaf7",
+  "theme_color": "#2f6f4f"
+}

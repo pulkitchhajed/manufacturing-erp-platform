@@ -330,6 +330,85 @@ test('Full E2E: Auth, Field Masking, PO->GRN->QR->QC->Bill->JobWork->Invoice->Au
     const alerts = await reqJson(`${env.tUrl}/api/alerts`, { token: ownerToken });
     assert.equal(alerts.status, 200);
     assert.ok(Array.isArray(alerts.data.itc04Warnings));
+
+    // 14. Production UI module serving, path-traversal guard, security headers & full CRUD
+    const webAppJs = await fetch(`${env.tUrl}/src/app.js`);
+    assert.equal(webAppJs.status, 200);
+    assert.equal(webAppJs.headers.get('x-frame-options'), 'DENY');
+    const traversal = await fetch(`${env.tUrl}/src/../../package.json`);
+    assert.equal(traversal.status, 401); // blocked from static handler (never leaks filesystem!)
+
+    const adminAppJs = await fetch(`${env.aUrl}/src/app.js`);
+    assert.equal(adminAppJs.status, 200);
+    assert.equal(adminAppJs.headers.get('x-frame-options'), 'DENY');
+
+    const newItem = await reqJson(`${env.tUrl}/api/items`, {
+      method: 'POST', token: ownerToken,
+      body: { sku: 'RM-AL-01', name: 'Aluminium Sheet', itemType: 'RAW_MATERIAL', hsnSacCode: '7606', gstRatePct: 18, primaryUom: 'kg', dualUomEnabled: true, secondaryUom: 'sheet' },
+    });
+    assert.equal(newItem.status, 201);
+
+    const newUom = await reqJson(`${env.tUrl}/api/uoms`, {
+      method: 'POST', token: ownerToken,
+      body: { code: 'reel', label: 'Reel', category: 'PACKAGING' },
+    });
+    assert.equal(newUom.status, 201);
+
+    const bin = await reqJson(`${env.tUrl}/api/locations`, {
+      method: 'POST', token: ownerToken,
+      body: { code: 'RACK-A1', name: 'Rack A1', stageBucket: 'RAW_STORE' },
+    });
+    assert.equal(bin.status, 201);
+
+    const xfer = await reqJson(`${env.tUrl}/api/stock/transfer`, {
+      method: 'POST', token: ownerToken,
+      body: { itemId: steel.id, batchCode: 'B-2611-04', toLocationId: bin.data.id, qty: 10, scannedPayload: steelQr, typedQty: 10 },
+    });
+    assert.equal(xfer.status, 200);
+
+    const trace = await reqJson(`${env.tUrl}/api/trace/B-2611-04`, { token: ownerToken });
+    assert.equal(trace.status, 200);
+    assert.ok(trace.data.stageMovements.length >= 1);
+
+    const voucher = await reqJson(`${env.tUrl}/api/vouchers`, {
+      method: 'POST', token: ownerToken,
+      body: { voucherType: 'JOURNAL', narration: 'Factory rent', lines: [{ account: 'RENT_EXPENSE', debit: 25000, credit: 0 }, { account: 'BANK_MAIN', debit: 0, credit: 25000 }] },
+    });
+    assert.equal(voucher.status, 201);
+
+    const outAgeing = await reqJson(`${env.tUrl}/api/outstanding`, { token: ownerToken });
+    assert.equal(outAgeing.status, 200);
+    assert.ok(outAgeing.data.totalReceivable > 0);
+
+    const pay = await reqJson(`${env.tUrl}/api/payments`, {
+      method: 'POST', token: ownerToken,
+      body: { docId: inv.data.invoice.id, amount: 17700, mode: 'NEFT', reference: 'UTR123' },
+    });
+    assert.equal(pay.data.remainingAfter, 0);
+
+    const cn = await reqJson(`${env.tUrl}/api/credit-debit-notes`, {
+      method: 'POST', token: ownerToken,
+      body: { noteType: 'CREDIT_NOTE', sourceInvoiceId: inv.data.invoice.id, partyId: customer.id, taxableAmount: 500, gstRatePct: 18, reason: 'Post-IRN discount' },
+    });
+    assert.equal(cn.status, 201);
+
+    const impCommit = await reqJson(`${env.tUrl}/api/import/commit`, {
+      method: 'POST', token: ownerToken,
+      body: { payload: `sku,name,uom,rate\nRM-ZN-01,Zinc Coating,kg,420` },
+    });
+    assert.equal(impCommit.data.committedCount, 1);
+
+    // Super Admin creates a brand-new Customer + Tenant Owner & suspends/activates
+    const newTenant = await reqJson(`${env.aUrl}/admin/tenants`, {
+      method: 'POST', token: adminToken,
+      body: { legalName: 'Bharat Gears Pvt Ltd', ownerName: 'Vikram Patel', ownerEmail: 'vikram@bharatgears.in', ownerPassword: 'Welcome@2026' },
+    });
+    assert.equal(newTenant.status, 201);
+    assert.ok(newTenant.data.companyCode);
+    const suspend = await reqJson(`${env.aUrl}/admin/companies/${newTenant.data.companyId}/status`, {
+      method: 'POST', token: adminToken, body: { status: 'SUSPENDED' },
+    });
+    assert.equal(suspend.data.status, 'SUSPENDED');
   } finally {
     await env.close();
   }
