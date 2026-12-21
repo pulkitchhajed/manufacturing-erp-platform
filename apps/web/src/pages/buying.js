@@ -18,28 +18,29 @@ export function renderBuying(pane) {
     </div>
     <div class="g c2">
       <div class="pn g">
-        <h3>1. Create Purchase Order</h3>
+        <h3>1. Order from supplier</h3>
         <div class="g c2"><div><label>Supplier</label><select id="po-sup">${sups.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
         <div><label>Item</label><select id="po-item">${items.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</select></div></div>
-        <div class="g c2"><div><label>Qty</label><input id="po-qty" type="number" value="5000"/></div><div><label>Rate (₹)</label><input id="po-rate" type="number" value="100"/></div></div>
-        <button class="btn" id="po-btn">Create PO</button>
+        <div class="g c2"><div><label>Quantity</label><input id="po-qty" type="number" value="5000"/></div><div><label>Rate (₹)</label><input id="po-rate" type="number" value="100"/></div></div>
+        <button class="btn" id="po-btn">Save order</button>
         <hr style="border:0;border-top:1px solid var(--line)"/>
-        <h3>2. Material Inward (GRN) + Mint QR</h3>
-        <div class="g c3"><div><label>Received Qty</label><input id="g-qty" type="number" value="98"/></div><div><label>Rate (₹)</label><input id="g-rate" type="number" value="100"/></div><div><label>Batch</label><input id="g-batch" value="B-2611-04"/></div></div>
-        <button class="btn p" id="g-btn">Create GRN &amp; Mint Signed QR</button>
-        ${state.lastGrn ? `<div class="sm"><span class="tg ok">Minted</span> <code>${esc(state.lastGrn.label.qrPayload)}</code></div><pre class="code">${esc(state.lastGrn.zpl)}</pre>` : ''}
+        <h3>2. Receive goods &amp; create QR label</h3>
+        <div class="g c3"><div><label>Received qty</label><input id="g-qty" type="number" value="98"/></div><div><label>Rate (₹)</label><input id="g-rate" type="number" value="100"/></div><div><label>Batch number</label><input id="g-batch" value="B-2611-04"/></div></div>
+        <button class="btn p" id="g-btn">Receive &amp; print QR label</button>
+        ${state.lastGrn ? `<div class="sm"><span class="tg ok">QR ready</span> <code>${esc(state.lastGrn.label.qrPayload)}</code></div><pre class="code">${esc(state.lastGrn.zpl)}</pre>` : ''}
       </div>
       <div class="pn g">
-        <h3>3. Partial QC (Requires QR + Typed Qty)</h3>
-        <div class="g c2"><div><label>Accepted Qty</label><input id="q-acc" type="number" value="96"/></div><div><label>Rejected Qty</label><input id="q-rej" type="number" value="2"/></div></div>
-        <button class="btn p" id="q-btn">Scan QR &amp; Submit QC</button>
+        <h3>3. Quality check (scan QR &amp; count)</h3>
+        <div class="g c2"><div><label>Good qty</label><input id="q-acc" type="number" value="96"/></div><div><label>Rejected qty</label><input id="q-rej" type="number" value="2"/></div></div>
+        <button class="btn p" id="q-btn">Scan QR &amp; finish check</button>
         <hr style="border:0;border-top:1px solid var(--line)"/>
-        <h3>4. 3-Way Match Bill &amp; Freight Landed Cost</h3>
-        <div class="g c2"><div><label>Billed Qty (try 100 to test block!)</label><input id="b-qty" type="number" value="98"/></div><div><label>Freight Bill (₹)</label><input id="b-frt" type="number" value="500"/></div></div>
-        <div class="row"><button class="btn" id="b-btn">Post Purchase Bill</button><button class="btn" id="f-btn">Apply Freight (RCM 5%)</button></div>
+        <h3>4. Enter supplier bill &amp; transport cost</h3>
+        <p class="sm mu">Automatically blocks billing more than you actually received.</p>
+        <div class="g c2"><div><label>Qty on bill</label><input id="b-qty" type="number" value="98"/></div><div><label>Transport bill (₹)</label><input id="b-frt" type="number" value="500"/></div></div>
+        <div class="row"><button class="btn" id="b-btn">Save supplier bill</button><button class="btn" id="f-btn">Add transport cost</button></div>
       </div>
     </div>
-    <div class="pn"><h3>Buying Documents</h3><div id="buy-docs"></div></div>`;
+    <div class="pn"><h3>Recent purchase records</h3><div id="buy-docs"></div></div>`;
 
   pane.querySelector('#po-btn').onclick = async () => {
     try {

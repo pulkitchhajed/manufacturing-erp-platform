@@ -9,13 +9,13 @@ export function renderMasters(pane) {
       <div><h1>Items &amp; contacts</h1><p class="mu">Add everything you buy, make, or sell — plus suppliers, customers, and outside vendors.</p></div>
       <div class="row">
         <button class="btn p" id="m-add-item">+ Item</button>
-        <button class="btn p" id="m-add-party">+ Party</button>
-        <button class="btn" id="m-add-uom">+ UoM</button>
-        <button class="btn" id="m-add-bin">+ Bin QR</button>
+        <button class="btn p" id="m-add-party">+ Contact</button>
+        <button class="btn" id="m-add-uom">+ Unit</button>
+        <button class="btn" id="m-add-bin">+ Store / Bin</button>
       </div>
     </div>
     <div class="tabs">
-      ${['items', 'parties', 'uoms', 'bins'].map((t) => `<button class="${sub === t ? 'on' : ''}" data-sub="${t}">${t.toUpperCase()}</button>`).join('')}
+      ${[{ k: 'items', l: 'Items' }, { k: 'parties', l: 'Contacts' }, { k: 'uoms', l: 'Units' }, { k: 'bins', l: 'Stores & Bins' }].map((t) => `<button class="${sub === t.k ? 'on' : ''}" data-sub="${t.k}">${t.l}</button>`).join('')}
     </div>
     <div class="pn" id="m-table"></div>`;
 

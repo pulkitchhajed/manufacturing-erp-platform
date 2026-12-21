@@ -18,27 +18,27 @@ export async function renderSettings(pane) {
       <button class="btn p" id="st-bak">Export Company Backup</button>
     </div>
     <div class="g c2">
-      <div class="pn g"><h3>Profile &amp; Tenant Owner Policies</h3>
-        <div><label>Display Name (Auto Code: <b>${esc(active.companyCode)}</b>)</label><input id="cp-name" value="${esc(active.displayName)}"/></div>
-        <div class="g c2"><div><label>Negative Stock</label><select id="cp-neg"><option ${p.negativeStockPolicy==='BLOCK'?'selected':''}>BLOCK</option><option ${p.negativeStockPolicy==='WARN_AND_ALLOW'?'selected':''}>WARN_AND_ALLOW</option></select></div>
-        <div><label>Freight Allocation</label><select id="cp-frt"><option ${p.freightAllocationBasis==='VALUE'?'selected':''}>VALUE</option><option ${p.freightAllocationBasis==='WEIGHT'?'selected':''}>WEIGHT</option><option ${p.freightAllocationBasis==='QTY'?'selected':''}>QTY</option></select></div></div>
-        <div><label>TDS Policy (Default = Indian Law)</label><select id="cp-tds"><option ${p.tdsTimingPolicy==='CREDIT_OR_PAYMENT_EARLIER'?'selected':''}>CREDIT_OR_PAYMENT_EARLIER</option><option ${p.tdsTimingPolicy==='PAYMENT_ONLY_OVERRIDE'?'selected':''}>PAYMENT_ONLY_OVERRIDE</option></select></div>
-        <label><input type="checkbox" id="cp-dual" ${p.enableDualUom ? 'checked' : ''}/> Enable Dual-UoM / Catch-Weight</label>
-        <button class="btn p" id="cp-save">Save Policies</button>
+      <div class="pn g"><h3>Company rules</h3>
+        <div><label>Company name (Code: <b>${esc(active.companyCode)}</b>)</label><input id="cp-name" value="${esc(active.displayName)}"/></div>
+        <div class="g c2"><div><label>If stock goes below zero</label><select id="cp-neg"><option value="BLOCK" ${p.negativeStockPolicy==='BLOCK'?'selected':''}>Stop entry</option><option value="WARN_AND_ALLOW" ${p.negativeStockPolicy==='WARN_AND_ALLOW'?'selected':''}>Warn and allow</option></select></div>
+        <div><label>Split transport cost by</label><select id="cp-frt"><option value="VALUE" ${p.freightAllocationBasis==='VALUE'?'selected':''}>Item value</option><option value="WEIGHT" ${p.freightAllocationBasis==='WEIGHT'?'selected':''}>Weight</option><option value="QTY" ${p.freightAllocationBasis==='QTY'?'selected':''}>Quantity</option></select></div></div>
+        <div><label>When to deduct TDS</label><select id="cp-tds"><option value="CREDIT_OR_PAYMENT_EARLIER" ${p.tdsTimingPolicy==='CREDIT_OR_PAYMENT_EARLIER'?'selected':''}>Bill or payment, whichever is earlier (Indian law)</option><option value="PAYMENT_ONLY_OVERRIDE" ${p.tdsTimingPolicy==='PAYMENT_ONLY_OVERRIDE'?'selected':''}>At payment only (override)</option></select></div>
+        <label><input type="checkbox" id="cp-dual" ${p.enableDualUom ? 'checked' : ''}/> Use two units per item (e.g., kg + sheets)</label>
+        <button class="btn p" id="cp-save">Save rules</button>
       </div>
-      <div class="pn g"><h3>Logo Upload (Sanitized SVG) &amp; Owner Approvals</h3>
-        <div class="dropzone" id="lg-drop">Click to upload sanitized SVG logo</div>
+      <div class="pn g"><h3>Logo &amp; owner approvals</h3>
+        <div class="dropzone" id="lg-drop">Click to upload company logo (SVG)</div>
         <hr style="border:0;border-top:1px solid var(--line)"/>
         ${state.data.supportRequests.map((r) => `<div class="between sm"><span>Support ${esc(r.ticketRef)} (${r.status})</span>${r.status === 'PENDING' ? `<button class="btn sm p" data-sup="${r.id}">Approve</button>` : ''}</div>`).join('') || '<p class="sm mu">No pending support access requests.</p>'}
-        ${state.data.deletionRequests.map((r) => `<div class="between sm"><span>Delete (${r.status})</span>${r.status === 'AWAITING_OWNER_APPROVAL' ? `<button class="btn sm d" data-del="${r.id}">Approve (+7d Grace)</button>` : ''}</div>`).join('') || '<p class="sm mu">No pending deletion requests.</p>'}
+        ${state.data.deletionRequests.map((r) => `<div class="between sm"><span>Delete (${r.status})</span>${r.status === 'AWAITING_OWNER_APPROVAL' ? `<button class="btn sm d" data-del="${r.id}">Approve (+7d safety wait)</button>` : ''}</div>`).join('') || '<p class="sm mu">No pending delete requests.</p>'}
         <hr style="border:0;border-top:1px solid var(--line)"/>
-        <h3>Change Own Password</h3>
+        <h3>Change your password</h3>
         <div class="g c2"><input id="pw-old" type="password" placeholder="Current password"/><input id="pw-new" type="password" placeholder="New password (8+)"/></div>
-        <button class="btn" id="pw-go">Update Password</button>
+        <button class="btn" id="pw-go">Update password</button>
       </div>
     </div>
     <div class="pn g">
-      <div class="between"><h3>Customizable Statutory &amp; CA Rules (Per Company)</h3><span class="tg wn">Defaults match Indian Law — edit per your CA</span></div>
+      <div class="between"><h3>Tax, costing &amp; CA limits</h3><span class="tg wn">Pre-filled with Indian law — adjust with your CA</span></div>
       <div class="g c4">
         <div><label>Default Costing</label><select id="sr-cost">${['WEIGHTED_AVG','FIFO','SPECIFIC_BATCH','STANDARD','JOB_PROCESS'].map((m)=>`<option ${sr.defaultCostingMethod===m?'selected':''}>${m}</option>`).join('')}</select></div>
         <div><label>TDS 194C Single (₹)</label><input id="sr-194cs" type="number" value="${sr.tds194cSingleThresholdInr}"/></div>
@@ -51,7 +51,7 @@ export async function renderSettings(pane) {
       </div>
       <div class="row"><button class="btn p" id="sr-save">Save Custom Statutory Rules</button><span class="sm mu">Changes are recorded in the hash-chained Audit Edit Log.</span></div>
     </div>
-    <div class="pn"><h3>Hash-Chained Audit Edit Log</h3><div id="aud-tbl"></div></div>`;
+    <div class="pn"><h3>Tamper-proof change history</h3><div id="aud-tbl"></div></div>`;
 
   pane.querySelector('#sr-save').onclick = async () => {
     await api('/api/companies/profile', { method: 'PUT', body: {

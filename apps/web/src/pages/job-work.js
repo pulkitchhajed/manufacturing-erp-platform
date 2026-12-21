@@ -12,19 +12,30 @@ export function renderJobWork(pane) {
   pane.innerHTML = `
     <div class="hd"><div><h1>Work done outside</h1><p class="mu">Track material sent to outside vendors and confirm with the printed challan QR when it returns.</p></div></div>
     <div class="g c2">
-      <div class="pn g"><h3>Dispatch to Job Worker</h3>
-        <div><label>Pattern</label><select id="jw-pat"><option>STANDARD_OUT_RETURN</option><option>VENDOR_TO_VENDOR</option><option>OVERFLOW_SPLIT</option><option>VENDOR_SUPPLIED_MATL</option><option>SCRAP_RETAINED_OR_SOLD</option></select></div>
-        <div><label>To Vendor</label><select id="jw-ven">${jws.map((v) => `<option value="${v.id}">${esc(v.name)}</option>`).join('')}</select></div>
-        <div class="g c2"><div><label>Qty (kg)</label><input id="jw-qty" type="number" value="40"/></div><div><label>Scrap Mode</label><select id="jw-scr-mode"><option>RETURN_TO_FACTORY</option><option>KEEP_FREE</option><option>DEDUCT_OR_SELL</option></select></div></div>
-        <button class="btn p" id="jw-out">Scan Material QR &amp; Issue Challan</button>
+      <div class="pn g"><h3>Send material to vendor</h3>
+        <div><label>How is the work done?</label><select id="jw-pat">
+          <option value="STANDARD_OUT_RETURN">Send out → Vendor works → Return to factory</option>
+          <option value="VENDOR_TO_VENDOR">Direct from Vendor A → Vendor B</option>
+          <option value="OVERFLOW_SPLIT">Part in-house, part outside</option>
+          <option value="VENDOR_SUPPLIED_MATL">Vendor uses their own material too</option>
+          <option value="SCRAP_RETAINED_OR_SOLD">Scrap kept or sold to vendor</option>
+        </select></div>
+        <div><label>Vendor</label><select id="jw-ven">${jws.map((v) => `<option value="${v.id}">${esc(v.name)}</option>`).join('')}</select></div>
+        <div class="g c2"><div><label>Quantity</label><input id="jw-qty" type="number" value="40"/></div><div><label>What happens to scrap?</label><select id="jw-scr-mode">
+          <option value="RETURN_TO_FACTORY">Return scrap to factory</option>
+          <option value="KEEP_FREE">Vendor keeps scrap free</option>
+          <option value="DEDUCT_OR_SELL">Deduct scrap from vendor bill</option>
+        </select></div></div>
+        <button class="btn p" id="jw-out">Scan QR &amp; print challan</button>
       </div>
-      <div class="pn g"><h3>Receive Return (Scan Printed Challan QR)</h3>
-        <div><label>Challan QR</label><input id="jw-ret-qr" value="${esc(state.lastChallan?.challan?.challanQrCode || '')}"/></div>
-        <div class="g c2"><div><label>Service Charge (₹)</label><input id="jw-chg" type="number" value="1200"/></div><div><label>Scrap Deducted (₹)</label><input id="jw-scr" type="number" value="200"/></div></div>
-        <button class="btn p" id="jw-in">Receive &amp; Capitalize Cost (TDS 194C)</button>
+      <div class="pn g"><h3>Receive material back</h3>
+        <div><label>Printed challan QR code</label><input id="jw-ret-qr" value="${esc(state.lastChallan?.challan?.challanQrCode || '')}" placeholder="Scan or paste challan QR"/></div>
+        <div class="g c2"><div><label>Vendor work charge (₹)</label><input id="jw-chg" type="number" value="1200"/></div><div><label>Scrap amount deducted (₹)</label><input id="jw-scr" type="number" value="200"/></div></div>
+        <button class="btn p" id="jw-in">Receive back &amp; save bill</button>
+        <p class="sm mu">Automatically adds job charges to stock cost and deducts TDS if applicable.</p>
       </div>
     </div>
-    <div class="pn"><h3>ITC-04 Challans</h3><div id="jw-table"></div></div>`;
+    <div class="pn"><h3>Outside work challans (GST ITC-04 tracked)</h3><div id="jw-table"></div></div>`;
 
   pane.querySelector('#jw-out').onclick = () => {
     openQrScanModal({

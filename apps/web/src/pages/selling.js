@@ -13,23 +13,23 @@ export function renderSelling(pane) {
   pane.innerHTML = `
     <div class="hd"><div><h1>Make &amp; sell</h1><p class="mu">Record finished goods, take customer orders, create GST bills, and share on WhatsApp.</p></div></div>
     <div class="g c2">
-      <div class="pn g"><h3>Record Production Output</h3>
-        <p class="sm mu">Std: 80 kg steel · 2% normal loss (1.6 kg) · Actual 82 kg → <b>0.4 kg Abnormal Loss = ₹42.04</b></p>
-        <button class="btn" id="pr-btn">Post Production Output (40 boxes)</button>
+      <div class="pn g"><h3>Record finished production</h3>
+        <p class="sm mu">Logs good output and calculates extra material loss automatically.</p>
+        <button class="btn" id="pr-btn">Save production output</button>
         <hr style="border:0;border-top:1px solid var(--line)"/>
-        <h3>Credit / Debit Note (Post-IRN Corrections)</h3>
-        <div class="g c2"><div><label>Type</label><select id="cn-type"><option>CREDIT_NOTE</option><option>DEBIT_NOTE</option></select></div><div><label>Taxable (₹)</label><input id="cn-amt" type="number" value="500"/></div></div>
+        <h3>Adjust a bill (Credit / Debit note)</h3>
+        <div class="g c2"><div><label>Note type</label><select id="cn-type"><option value="CREDIT_NOTE">Credit note (reduce bill)</option><option value="DEBIT_NOTE">Debit note (add to bill)</option></select></div><div><label>Amount before GST (₹)</label><input id="cn-amt" type="number" value="500"/></div></div>
         <div><label>Reason</label><input id="cn-rsn" value="Rate/shortage adjustment"/></div>
-        <button class="btn" id="cn-btn">Issue Note</button>
+        <button class="btn" id="cn-btn">Create note</button>
       </div>
-      <div class="pn g"><h3>Sales Order &amp; Tax Invoice</h3>
+      <div class="pn g"><h3>Customer order &amp; GST bill</h3>
         <div><label>Customer</label><select id="s-cust">${custs.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
-        <div class="g c2"><div><label>Qty (boxes)</label><input id="s-qty" type="number" value="30"/></div><div><label>Rate (₹/box)</label><input id="s-rate" type="number" value="500"/></div></div>
-        <div class="row"><button class="btn" id="so-btn">Create Sales Order</button><button class="btn p" id="inv-btn">Issue Tax Invoice (+ IRN)</button></div>
-        ${state.lastInvoice ? `<div class="row"><a class="btn" target="_blank" href="${state.lastInvoice.shareLinks.pdfDownloadUrl}">Preview / Print PDF</a><a class="btn p" target="_blank" href="${state.lastInvoice.shareLinks.whatsappRedirectUrl}">Share on WhatsApp (wa.me)</a></div>` : ''}
+        <div class="g c2"><div><label>Quantity</label><input id="s-qty" type="number" value="30"/></div><div><label>Rate (₹)</label><input id="s-rate" type="number" value="500"/></div></div>
+        <div class="row"><button class="btn" id="so-btn">Save customer order</button><button class="btn p" id="inv-btn">Create GST invoice</button></div>
+        ${state.lastInvoice ? `<div class="row"><a class="btn" target="_blank" href="${state.lastInvoice.shareLinks.pdfDownloadUrl}">Preview / Print PDF</a><a class="btn p" target="_blank" href="${state.lastInvoice.shareLinks.whatsappRedirectUrl}">Share on WhatsApp</a></div>` : ''}
       </div>
     </div>
-    <div class="pn"><h3>Sales Documents &amp; Notes</h3><div id="s-docs"></div></div>`;
+    <div class="pn"><h3>Recent sales &amp; notes</h3><div id="s-docs"></div></div>`;
 
   pane.querySelector('#pr-btn').onclick = async () => {
     const r = await api('/api/production/output', { method: 'POST', body: { stdMaterialQty: 80, allowedNormalLossPct: 2, actualUsedQty: 82, steelUnitCost: 105.1, outputBoxes: 40, costPerBox: 354 } });

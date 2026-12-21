@@ -11,22 +11,22 @@ export function renderStock(pane) {
     <div class="hd">
       <div><h1>Stock</h1><p class="mu">See what is in your stores, move items between shelves, count with QR, or trace any batch.</p></div>
       <div class="row">
-        <a class="btn" target="_blank" href="/api/labels/a4-grid?cols=3">A4 QR Grid</a>
-        <button class="btn" id="st-count">Blind Stock Count (QR)</button>
-        <button class="btn p" id="st-xfer">Transfer Stock (QR Gate)</button>
+        <a class="btn" target="_blank" href="/api/labels/a4-grid?cols=3">Print QR stickers</a>
+        <button class="btn" id="st-count">Count stock (QR)</button>
+        <button class="btn p" id="st-xfer">Move stock (QR)</button>
       </div>
     </div>
     <div class="g c2">
-      <div class="pn g"><h3>Batch Traceability Search</h3>
-        <div class="row"><input id="tr-code" value="B-2611-04" placeholder="Enter batch code"/><button class="btn p" id="tr-go">Trace</button></div>
+      <div class="pn g"><h3>Find batch history</h3>
+        <div class="row"><input id="tr-code" value="" placeholder="Type batch code (e.g., B-2611-04)"/><button class="btn p" id="tr-go">Search</button></div>
         <div id="tr-out"></div>
       </div>
-      <div class="pn g"><h3>Transfer Destination</h3>
+      <div class="pn g"><h3>Where to move stock</h3>
         <div><label>Item</label><select id="tr-item">${items.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</select></div>
-        <div><label>To Bin</label><select id="tr-to">${locs.map((l) => `<option value="${l.id}">${esc(l.name)} (${esc(l.stageBucket)})</option>`).join('')}</select></div>
+        <div><label>Move to shelf / store</label><select id="tr-to">${locs.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select></div>
       </div>
     </div>
-    <div class="pn"><h3>Stock Balances &amp; Active QR Labels</h3><div id="st-table"></div></div>`;
+    <div class="pn"><h3>Current stock on hand</h3><div id="st-table"></div></div>`;
 
   pane.querySelector('#st-count').onclick = () => {
     openQrScanModal({

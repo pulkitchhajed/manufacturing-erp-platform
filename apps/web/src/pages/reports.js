@@ -9,20 +9,21 @@ export async function renderReports(pane) {
       <a class="btn" target="_blank" href="/api/labels/a4-grid?cols=3">Printable A4 QR Grid</a>
     </div>
     <div class="g c2">
-      <div class="pn g"><h3>PDF Invoice Template Designer</h3>
-        <div><label>Layout</label><select id="tp-lay"><option ${tpl.layout==='LOGO_TOP'?'selected':''}>LOGO_TOP</option><option ${tpl.layout==='PLAIN'?'selected':''}>PLAIN</option><option ${tpl.layout==='COMPACT'?'selected':''}>COMPACT</option></select></div>
-        <div><label>Accent Color</label><input id="tp-col" value="${esc(tpl.accentColor)}"/></div>
-        <div><label>Terms &amp; Conditions</label><input id="tp-terms" value="${esc(tpl.termsText)}"/></div>
-        <button class="btn p" id="tp-save">Save Template</button>
+      <div class="pn g"><h3>Invoice look &amp; layout</h3>
+        <div><label>Style</label><select id="tp-lay"><option ${tpl.layout==='LOGO_TOP'?'selected':''}>LOGO_TOP</option><option ${tpl.layout==='PLAIN'?'selected':''}>PLAIN</option><option ${tpl.layout==='COMPACT'?'selected':''}>COMPACT</option></select></div>
+        <div><label>Brand color</label><input id="tp-col" value="${esc(tpl.accentColor)}"/></div>
+        <div><label>Footer terms</label><input id="tp-terms" value="${esc(tpl.termsText)}"/></div>
+        <button class="btn p" id="tp-save">Save layout</button>
       </div>
-      <div class="pn g"><h3>Tally XML / Item CSV Import Wizard</h3>
+      <div class="pn g"><h3>Import items from Excel / Tally</h3>
         <textarea id="imp-raw" rows="4">sku,name,uom,rate\nRM-CU-01,Copper Strip,kg,850\nRM-BR-01,Brass Rod,kg,620</textarea>
-        <div class="row"><button class="btn" id="imp-dry">1. Dry-Run Validate</button><button class="btn p" id="imp-go">2. Commit Import</button></div>
+        <div class="row"><button class="btn" id="imp-dry">1. Check for mistakes</button><button class="btn p" id="imp-go">2. Import now</button></div>
         <div id="imp-out"></div>
       </div>
     </div>
-    <div class="pn g"><h3>Custom Saved Reports (Guarded by Flow Designer)</h3>
-      <div class="row"><input id="rp-name" placeholder="Report name"/><input id="rp-fields" placeholder="Required fields (e.g., machine_id, scrap_kg)"/><button class="btn p" id="rp-save">Save Guarded Report</button><button class="btn" id="rp-run">Run &amp; Export CSV</button></div>
+    <div class="pn g"><h3>Saved reports &amp; downloads</h3>
+      <p class="sm mu">Any flow field marked <b>Include in reports</b> is added automatically to the CSV download.</p>
+      <div class="row"><input id="rp-name" placeholder="Report name"/><input id="rp-fields" placeholder="Fields to protect (e.g., machine_name, wastage_qty)"/><button class="btn p" id="rp-save">Save report</button><button class="btn" id="rp-run">Download CSV</button></div>
       <div id="rp-csv-out"></div>
       <div id="rp-tbl"></div>
     </div>`;

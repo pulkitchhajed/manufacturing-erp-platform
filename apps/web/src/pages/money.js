@@ -9,37 +9,37 @@ export async function renderMoney(pane) {
   pane.innerHTML = `
     <div class="hd"><div><h1>Money</h1><p class="mu">See who owes you, who you owe, party statements, profit &amp; loss, and manual entries.</p></div></div>
     <div class="g c2">
-      <div class="pn"><h3>Profit &amp; Loss</h3>
+      <div class="pn"><h3>Profit &amp; Loss summary</h3>
         <table><tbody>
-          <tr><td>Sales</td><td class="r">${fmtInr(s.profitAndLoss.sales)}</td></tr>
-          <tr><td>COGS</td><td class="r">${fmtInr(s.profitAndLoss.cogs)}</td></tr>
-          <tr><td><b>Gross Profit</b></td><td class="r"><b>${fmtInr(s.profitAndLoss.grossProfit)}</b></td></tr>
-          <tr><td>Abnormal Loss</td><td class="r">${fmtInr(s.profitAndLoss.abnormalLoss)}</td></tr>
-          <tr><td><b>Net Profit (pre-OpEx)</b></td><td class="r"><b>${fmtInr(s.profitAndLoss.netProfitBeforeOpex)}</b></td></tr>
+          <tr><td>Total sales</td><td class="r">${fmtInr(s.profitAndLoss.sales)}</td></tr>
+          <tr><td>Cost of goods sold</td><td class="r">${fmtInr(s.profitAndLoss.cogs)}</td></tr>
+          <tr><td><b>Gross profit</b></td><td class="r"><b>${fmtInr(s.profitAndLoss.grossProfit)}</b></td></tr>
+          <tr><td>Extra material loss</td><td class="r">${fmtInr(s.profitAndLoss.abnormalLoss)}</td></tr>
+          <tr><td><b>Net profit (before expenses)</b></td><td class="r"><b>${fmtInr(s.profitAndLoss.netProfitBeforeOpex)}</b></td></tr>
         </tbody></table>
       </div>
-      <div class="pn g"><h3>Manual Voucher (Balanced Dr = Cr)</h3>
-        <div class="g c2"><div><label>Type</label><select id="v-type"><option>JOURNAL</option><option>PAYMENT</option><option>RECEIPT</option><option>CONTRA</option></select></div><div><label>Amount (₹)</label><input id="v-amt" type="number" value="25000"/></div></div>
-        <div class="g c2"><div><label>Debit Account</label><input id="v-dr" value="RENT_EXPENSE"/></div><div><label>Credit Account</label><input id="v-cr" value="BANK_MAIN"/></div></div>
-        <div><label>Narration</label><input id="v-nar" value="December factory rent"/></div>
-        <button class="btn p" id="v-btn">Post Balanced Voucher</button>
+      <div class="pn g"><h3>Record a payment or expense</h3>
+        <div class="g c2"><div><label>Entry type</label><select id="v-type"><option value="JOURNAL">Journal entry</option><option value="PAYMENT">Payment made</option><option value="RECEIPT">Money received</option><option value="CONTRA">Bank transfer</option></select></div><div><label>Amount (₹)</label><input id="v-amt" type="number" value="25000"/></div></div>
+        <div class="g c2"><div><label>From / Expense account</label><input id="v-dr" value="RENT_EXPENSE"/></div><div><label>Paid via / Credit account</label><input id="v-cr" value="BANK_MAIN"/></div></div>
+        <div><label>Note</label><input id="v-nar" value="December factory rent"/></div>
+        <button class="btn p" id="v-btn">Save balanced entry</button>
       </div>
     </div>
     <div class="g c2">
-      <div class="pn"><h3>Receivables (${fmtInr(out.totalReceivable)})</h3><div id="ar-tbl"></div></div>
-      <div class="pn"><h3>Payables &amp; MSME 43B(h) (${fmtInr(out.totalPayable)})</h3><div id="ap-tbl"></div></div>
+      <div class="pn"><h3>Money to receive (${fmtInr(out.totalReceivable)})</h3><div id="ar-tbl"></div></div>
+      <div class="pn"><h3>Bills to pay (${fmtInr(out.totalPayable)})</h3><div id="ap-tbl"></div></div>
     </div>
-    <div class="pn"><h3>Multi-Entity Consolidation</h3>
-      <p class="sm mu">Gross Sales: <b>${fmtInr(cons.grossSales)}</b> · Eliminated: <b>${fmtInr(cons.eliminatedInterCompanyInr)}</b> · Net Sales: <b>${fmtInr(cons.consolidatedNetSales)}</b></p>
+    <div class="pn"><h3>All-companies combined sales</h3>
+      <p class="sm mu">Total sales: <b>${fmtInr(cons.grossSales)}</b> · Internal transfers removed: <b>${fmtInr(cons.eliminatedInterCompanyInr)}</b> · Net sales: <b>${fmtInr(cons.consolidatedNetSales)}</b></p>
     </div>
-    <div class="pn g"><h3>Party Ledger (Running Balance)</h3>
+    <div class="pn g"><h3>Party statement (running balance)</h3>
       <div class="row">
         <select id="lg-party" style="max-width:300px">${state.data.parties.map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.partyType)})</option>`).join('')}</select>
-        <button class="btn p" id="lg-go">Load Ledger</button>
+        <button class="btn p" id="lg-go">View statement</button>
       </div>
       <div id="lg-out"></div>
     </div>
-    <div class="pn"><h3>Trial Balance (Dr ${fmtInr(s.checks.totalDr)} = Cr ${fmtInr(s.checks.totalCr)})</h3><div id="tb-tbl"></div></div>`;
+    <div class="pn"><h3>Books balance check (${fmtInr(s.checks.totalDr)} = ${fmtInr(s.checks.totalCr)})</h3><div id="tb-tbl"></div></div>`;
 
   pane.querySelector('#lg-go').onclick = async () => {
     const pid = pane.querySelector('#lg-party').value;

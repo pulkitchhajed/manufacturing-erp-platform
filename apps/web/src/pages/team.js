@@ -6,10 +6,10 @@ export async function renderTeam(pane) {
   pane.innerHTML = `
     <div class="hd">
       <div><h1>Team</h1><p class="mu">Add people or your CA, choose what each person can see, and manage active logins.</p></div>
-      <button class="btn p" id="tm-add">+ Add User / External CA</button>
+      <button class="btn p" id="tm-add">+ Add person / CA</button>
     </div>
-    <div class="pn"><h3>Users &amp; Permissions</h3><div id="tm-users"></div></div>
-    <div class="pn"><h3>Active Sessions</h3><div id="tm-sess"></div></div>`;
+    <div class="pn"><h3>People &amp; access</h3><div id="tm-users"></div></div>
+    <div class="pn"><h3>Signed-in devices</h3><div id="tm-sess"></div></div>`;
 
   renderDataTable('tm-users', {
     rows: users, searchPlaceholder: 'Search user, email, role…',
@@ -19,7 +19,7 @@ export async function renderTeam(pane) {
       { key: 'scopeType', label: 'Scope', render: (r) => `<span class="tg">${esc(r.scopeType)}</span>` },
       { key: 'hiddenFields', label: 'Masked Fields', render: (r) => (r.hiddenFields || []).join(', ') || 'None' },
       { key: 'status', label: 'Status', render: (r) => `<span class="tg ${r.status === 'ACTIVE' ? 'ok' : 'er'}">${esc(r.status)}</span>` },
-      { key: 'id', label: 'Actions', render: (r) => r.scopeType !== 'TENANT_OWNER' && r.status === 'ACTIVE' ? `<div class="row"><button class="btn sm" data-edit="${r.id}">RBAC</button><button class="btn sm d" data-dis="${r.id}">Disable</button></div>` : '—' },
+      { key: 'id', label: 'Actions', render: (r) => r.scopeType !== 'TENANT_OWNER' && r.status === 'ACTIVE' ? `<div class="row"><button class="btn sm" data-edit="${r.id}">Access</button><button class="btn sm d" data-dis="${r.id}">Disable</button></div>` : '—' },
     ],
   });
   pane.querySelectorAll('[data-edit]').forEach((b) => {

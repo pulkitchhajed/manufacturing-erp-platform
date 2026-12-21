@@ -143,8 +143,13 @@ pre.code { background: #1c1c1a; color: #e9f1ec; padding: 12px; border-radius: 8p
 .net-banner { background: #8a5200; color: #fff; padding: 7px 14px; text-align: center; font-size: 12.5px; }
 @media (max-width: 920px) {
   .app { flex-direction: column; }
-  .sb { width: 100%; height: auto; position: static; flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--bd); }
+  .sb { width: 100%; height: auto; position: static; flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--bd); padding: 10px; gap: 4px; }
   .sb-group, .sb .sp { display: none; }
   .c2, .c3, .c4 { grid-template-columns: 1fr; }
-  .mn { padding: 16px; }
+  .mn { padding: 14px; gap: 14px; }
+  .btn { min-height: 42px; }
+  .btn.sm { min-height: 36px; padding: 6px 12px; }
+  input, select, textarea { min-height: 42px; font-size: 16px; }
+  .field-row { grid-template-columns: 1fr 1fr; }
+  .stepper-bar { overflow-x: auto; flex-wrap: nowrap; }
 }
