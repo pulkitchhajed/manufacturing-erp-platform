@@ -273,6 +273,51 @@ ${tpl.showTerms ? `<p style="font-size:11.5px;color:#6b6b66;margin-top:8px"><b>T
 </div></body></html>`;
 }
 
+export function renderFlowRunSummaryHtml(
+  tpl: PdfTemplateConfig,
+  data: {
+    companyName: string;
+    flowName: string;
+    runId: string;
+    status: string;
+    createdAt: string;
+    steps: ReadonlyArray<{
+      label: string;
+      completedBy: string;
+      fields: ReadonlyArray<{ label: string; value: string; calculation?: string }>;
+    }>;
+  },
+): string {
+  const color = /^#[0-9a-fA-F]{3,6}$/.test(tpl.accentColor) ? tpl.accentColor : '#2f6f4f';
+  const stepBlocks = data.steps
+    .map(
+      (s, i) => `<div style="margin-top:16px;border:1px solid #e4e2dc;border-radius:9px;padding:12px 14px">
+        <div style="display:flex;justify-content:space-between;font-size:13px;border-bottom:1px solid #eeece6;padding-bottom:6px;margin-bottom:6px">
+          <b>Step ${i + 1}: ${escapeHtml(s.label)}</b><span style="color:#6b6b66">By ${escapeHtml(s.completedBy)}</span>
+        </div>
+        ${s.fields.length
+          ? s.fields.map((f) => `<div style="padding:5px 0;border-bottom:1px solid #f3f2ee">
+              <div style="display:flex;justify-content:space-between;font-size:12.5px"><span style="color:#6b6b66">${escapeHtml(f.label)}</span><b>${escapeHtml(f.value)}</b></div>
+              ${f.calculation ? `<div style="font-size:11px;color:${color};background:#f3f7f4;border-radius:5px;padding:3px 7px;margin-top:3px">Calculation: ${escapeHtml(f.calculation)}</div>` : ''}
+            </div>`).join('')
+          : '<div style="font-size:12px;color:#6b6b66">No printable fields on this step.</div>'}
+      </div>`,
+    )
+    .join('');
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(data.runId)}</title>
+<style>body{font-family:"DM Sans",Arial,sans-serif;background:#fafaf7;color:#1c1c1a;padding:24px;margin:0}
+.doc{max-width:740px;margin:auto;background:#fff;border-top:4px solid ${color};border-radius:10px;padding:26px;box-shadow:0 0 0 1px #e4e2dc}
+.badge{display:inline-block;background:#e6f0e9;color:${color};font-size:11px;font-weight:600;padding:2px 8px;border-radius:6px}</style></head>
+<body><div class="doc">
+<div style="display:flex;justify-content:space-between;align-items:flex-start">
+  <div><h2 style="margin:0;color:${color}">${escapeHtml(data.companyName)}</h2><p style="margin:4px 0 0;color:#6b6b66;font-size:12.5px">${escapeHtml(data.flowName)} · Entry ${escapeHtml(data.runId)}</p></div>
+  <span class="badge">${escapeHtml(data.status)}</span>
+</div>
+<p style="font-size:11.5px;color:#6b6b66;margin:6px 0 0">Saved: ${escapeHtml(data.createdAt.slice(0, 16).replace('T', ' '))}</p>
+${stepBlocks}
+</div></body></html>`;
+}
+
 export function renderA4LabelGridHtml(
   labels: ReadonlyArray<{ labelCode: string; itemName: string; batchCode: string; qtyText: string; qrPayload: string }>,
   cols: 2 | 3 | 4 = 3,

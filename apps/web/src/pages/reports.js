@@ -45,7 +45,8 @@ export async function renderReports(pane) {
     const r = await api('/api/reports/run');
     const blob = new Blob([r.csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
-    pane.querySelector('#rp-csv-out').innerHTML = `<div class="between sm"><span>${r.rowCount} row(s) generated.</span><a class="btn sm p" href="${url}" download="erp-report.csv">Download CSV</a></div>`;
+    const extra = (r.reportableFlowFields || []).length ? ` (includes flow field(s): ${r.reportableFlowFields.map(esc).join(', ')})` : '';
+    pane.querySelector('#rp-csv-out').innerHTML = `<div class="between sm"><span>${r.rowCount} row(s) generated${extra}.</span><a class="btn sm p" href="${url}" download="erp-report.csv">Download CSV</a></div>`;
   };
   pane.querySelector('#rp-save').onclick = async () => {
     const req = pane.querySelector('#rp-fields').value.split(',').map((s) => s.trim()).filter(Boolean);

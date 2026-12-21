@@ -7,6 +7,8 @@ import type { RbacAction } from '../../../packages/shared-types/src/index.ts';
 import { createCleanDatabase, createSeededDatabase, type ErpDatabase } from './db.ts';
 import { ErpError, ErpService } from './erp-service.ts';
 import { saveLocalSnapshot } from './persistence.ts';
+import { evaluateExpr, evaluateStepRules } from '../../../packages/flow-engine/src/index.ts';
+import { renderFlowRunSummaryHtml } from '../../../packages/accounting-depth/src/index.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = join(__dirname, '..', '..', 'web');
@@ -271,6 +273,7 @@ export function createTenantApiServer(db: ErpDatabase = process.env['ERP_DEMO_SE
           items: db.items.filter((i) => i.companyId === session.activeCompanyId),
           parties: db.parties.filter((p) => p.companyId === session.activeCompanyId),
           flows: db.flowVersions.filter((f) => f.companyId === session.activeCompanyId),
+          flowRuns: db.flowRuns.filter((r) => r.companyId === session.activeCompanyId),
           savedReports: db.savedReports.filter((r) => r.companyId === session.activeCompanyId),
           labels: db.labels.filter((l) => l.companyId === session.activeCompanyId),
           documents: db.documents.filter((d) => d.companyId === session.activeCompanyId),
@@ -483,26 +486,142 @@ export function createTenantApiServer(db: ErpDatabase = process.env['ERP_DEMO_SE
         const body = await readJson(req);
         const fv = db.flowVersions.find((f) => f.id === String(body['flowVersionId'] ?? '') && f.companyId === session.activeCompanyId);
         if (!fv) throw new ErpError(404, 'FLOW_NOT_FOUND', 'Published flow not found.');
+        const nodes = fv.graph.nodes ?? [];
+        const rawEntries = Array.isArray(body['entries']) ? body['entries'] : [];
+        const verifiedEntries: Array<{
+          nodeId: string;
+          label: string;
+          values: Record<string, unknown>;
+          breakdowns?: Record<string, string>;
+          completedBy: string;
+          completedAt: string;
+        }> = [];
+        const allApprovals: Array<{ fieldKey: string; approverRole: string; message: string }> = [];
+        const allWarnings: Array<{ fieldKey: string; message: string }> = [];
+        const allAlerts: Array<{ fieldKey: string; message: string }> = [];
+        const roleName = user?.scopeType === 'TENANT_OWNER' ? 'TENANT_OWNER' : (user?.roleName || '');
+        const labelMap: Record<string, string> = {};
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i]!;
+          for (const fd of n.fieldDefs ?? []) labelMap[`step.${n.id}.${fd.key}`] = `Step ${i + 1} · ${fd.label}`;
+        }
+
+        // Re-evaluate every step's field rules server-side so formulas, checks, masks & approvals cannot be bypassed
+        for (const raw of rawEntries) {
+          const node = nodes.find((n) => n.id === raw?.nodeId);
+          if (!node) continue;
+          const flds = node.fieldDefs ?? [];
+          const resEval = evaluateStepRules(
+            flds,
+            (raw.values && typeof raw.values === 'object' ? raw.values : {}) as Record<string, unknown>,
+            verifiedEntries,
+            evaluateExpr,
+            roleName,
+            labelMap,
+          );
+          if (resEval.errors.length > 0) {
+            throw new ErpError(422, 'FIELD_RULE_FAILED', resEval.errors[0]!.message);
+          }
+          const breakdowns: Record<string, string> = {};
+          for (const [fk, fr] of Object.entries(resEval.formulaResults)) {
+            if (fr.breakdownText) breakdowns[fk] = fr.breakdownText;
+          }
+          allApprovals.push(...resEval.approvals);
+          allWarnings.push(...resEval.warnings);
+          allAlerts.push(...resEval.alerts);
+          verifiedEntries.push({
+            nodeId: node.id,
+            label: node.label,
+            values: resEval.values,
+            breakdowns: Object.keys(breakdowns).length ? breakdowns : undefined,
+            completedBy: user?.fullName || String(raw.completedBy ?? 'Staff'),
+            completedAt: String(raw.completedAt ?? new Date().toISOString()),
+          });
+        }
+
+        const hasApproval = allApprovals.length > 0;
+        const requestedDone = body['status'] === 'COMPLETED';
+        const finalStatus: 'IN_PROGRESS' | 'WAITING_APPROVAL' | 'COMPLETED' =
+          hasApproval ? 'WAITING_APPROVAL' : (requestedDone ? 'COMPLETED' : 'IN_PROGRESS');
+
         const run = {
           id: `RUN-${Date.now().toString(36).toUpperCase()}`,
           tenantId: session.tenantId,
           companyId: session.activeCompanyId,
           flowVersionId: fv.id,
           flowName: fv.name,
-          status: (body['status'] === 'COMPLETED' ? 'COMPLETED' : 'IN_PROGRESS') as 'IN_PROGRESS' | 'COMPLETED',
+          status: finalStatus,
           currentStepIdx: Number(body['currentStepIdx'] ?? 0),
-          entries: Array.isArray(body['entries']) ? body['entries'] : [],
+          entries: verifiedEntries,
+          pendingApprovals: allApprovals.length ? allApprovals : undefined,
+          warnings: allWarnings.length ? allWarnings : undefined,
+          alerts: allAlerts.length ? allAlerts : undefined,
           createdAt: new Date().toISOString(),
-          completedAt: body['status'] === 'COMPLETED' ? new Date().toISOString() : undefined,
+          completedAt: finalStatus === 'COMPLETED' ? new Date().toISOString() : undefined,
         };
         db.flowRuns.push(run);
         db.bumpMeter(session.activeCompanyId, session.tenantId, 'documentsCount');
         db.audit.append({
           tenantId: session.tenantId, companyId: session.activeCompanyId, actorType: 'TENANT_USER', actorId: session.userId,
-          action: 'FLOW_RUN_SAVED', entityType: 'FLOW_RUN', entityId: run.id,
-          newValues: { flowName: run.flowName, status: run.status, stepsDone: run.entries.length },
+          action: hasApproval ? 'FLOW_RUN_WAITING_APPROVAL' : 'FLOW_RUN_SAVED', entityType: 'FLOW_RUN', entityId: run.id,
+          newValues: { flowName: run.flowName, status: run.status, stepsDone: run.entries.length, approvals: allApprovals.length },
         });
         reply(201, run);
+        return;
+      }
+      if (req.method === 'POST' && path.startsWith('/api/flows/runs/') && path.endsWith('/decide')) {
+        const runId = path.split('/')[4]!;
+        const body = await readJson(req);
+        const run = db.flowRuns.find((r) => r.id === runId && r.companyId === session.activeCompanyId);
+        if (!run) throw new ErpError(404, 'RUN_NOT_FOUND', 'Flow entry not found.');
+        if (run.status !== 'WAITING_APPROVAL') throw new ErpError(422, 'NOT_WAITING', 'This entry is not waiting for approval.');
+        const isOwner = user?.scopeType === 'TENANT_OWNER';
+        const allowedRoles = new Set((run.pendingApprovals ?? []).map((a) => a.approverRole));
+        if (!isOwner && (!user?.roleName || !allowedRoles.has(user.roleName))) {
+          throw new ErpError(403, 'FORBIDDEN', 'Only the assigned approver or Owner can decide this entry.');
+        }
+        const approve = body['decision'] === 'APPROVE';
+        run.status = approve ? 'COMPLETED' : 'REJECTED';
+        run.approvedByUserId = session.userId;
+        run.approvedAt = new Date().toISOString();
+        if (approve) run.completedAt = run.approvedAt;
+        db.audit.append({
+          tenantId: session.tenantId, companyId: session.activeCompanyId, actorType: 'TENANT_USER', actorId: session.userId,
+          action: approve ? 'FLOW_RUN_APPROVED' : 'FLOW_RUN_REJECTED', entityType: 'FLOW_RUN', entityId: run.id,
+          newValues: { status: run.status, note: String(body['note'] ?? '') },
+        });
+        reply(200, run);
+        return;
+      }
+      if (req.method === 'GET' && path.startsWith('/api/flows/runs/') && path.endsWith('/summary-html')) {
+        const runId = path.split('/')[4]!;
+        const run = db.flowRuns.find((r) => r.id === runId && r.companyId === session.activeCompanyId);
+        if (!run) throw new ErpError(404, 'RUN_NOT_FOUND', 'Flow entry not found.');
+        const fv = db.flowVersions.find((f) => f.id === run.flowVersionId);
+        const co = db.companies.find((c) => c.id === session.activeCompanyId);
+        const tpl = svc.getPdfTemplate(session);
+        const html = renderFlowRunSummaryHtml(tpl, {
+          companyName: co?.displayName || co?.legalName || 'Company',
+          flowName: run.flowName,
+          runId: run.id,
+          status: run.status,
+          createdAt: run.createdAt,
+          steps: run.entries.map((e) => {
+            const node = fv?.graph.nodes.find((n) => n.id === e.nodeId);
+            const flds = node?.fieldDefs ?? [];
+            const anyFlagged = flds.some((x) => x.rules?.printOnPdf === true);
+            const fields = flds
+              .filter((fd) => (anyFlagged ? Boolean(fd.rules?.printOnPdf) : fd.rules?.printOnPdf !== false))
+              .map((fd) => ({
+                label: fd.label,
+                value: String(e.values[fd.key] ?? '—'),
+                calculation: fd.rules?.showCalculation?.onPdf ? e.breakdowns?.[fd.key] : undefined,
+              }));
+            return { label: e.label, completedBy: e.completedBy, fields };
+          }),
+        });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(html);
         return;
       }
 

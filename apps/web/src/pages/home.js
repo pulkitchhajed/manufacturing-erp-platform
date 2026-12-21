@@ -1,5 +1,5 @@
-import { state } from '../api.js';
-import { esc, fmtInr, renderDataTable } from '../components/ui.js';
+import { state, api, reloadBootstrap } from '../api.js';
+import { esc, fmtInr, renderDataTable, toast } from '../components/ui.js';
 
 export function renderHome(pane, navigate) {
   const d = state.data;
@@ -12,6 +12,7 @@ export function renderHome(pane, navigate) {
   const allDone = hasItem && hasParty && hasFlow && hasDoc;
   const pendingSup = d.supportRequests.filter((r) => r.status === 'PENDING').length;
   const pendingDel = d.deletionRequests.filter((r) => r.status === 'AWAITING_OWNER_APPROVAL').length;
+  const waitingRuns = (d.flowRuns || []).filter((r) => r.status === 'WAITING_APPROVAL');
 
   pane.innerHTML = `
     <div class="hd">
@@ -60,6 +61,23 @@ export function renderHome(pane, navigate) {
       <div class="pn kpi"><span class="mu sm">Books check</span><b><span class="tg ${chk.debitsEqualCredits ? 'ok' : 'er'}">${chk.debitsEqualCredits ? 'All balanced' : 'Check books'}</span></b></div>
     </div>
 
+    ${waitingRuns.length ? `
+      <div class="pn g" style="border:1px solid #e7c27d;background:#fffbf0">
+        <h3>Waiting for your approval (${waitingRuns.length})</h3>
+        ${waitingRuns.map((wr) => `
+          <div class="between" style="padding:8px 0;border-top:1px solid #f0e0bc">
+            <div>
+              <b>${esc(wr.flowName)}</b> <code class="sm">${esc(wr.id)}</code>
+              <div class="sm mu">${(wr.pendingApprovals || []).map((a) => esc(a.message)).join(' · ') || 'Rule triggered approval'}</div>
+            </div>
+            <div class="row">
+              <a class="btn sm" target="_blank" href="/api/flows/runs/${encodeURIComponent(wr.id)}/summary-html">View</a>
+              <button class="btn sm p" data-fapp="${esc(wr.id)}">Approve</button>
+              <button class="btn sm d" data-frej="${esc(wr.id)}">Reject</button>
+            </div>
+          </div>`).join('')}
+      </div>` : ''}
+
     ${pendingSup || pendingDel ? `
       <div class="pn" style="border:1px solid #e7c27d;background:#fffbf0">
         <b>Action needed:</b> ${pendingSup} support request(s), ${pendingDel} delete request(s).
@@ -81,6 +99,22 @@ export function renderHome(pane, navigate) {
   }
   const rev = pane.querySelector('#h-rev');
   if (rev) rev.onclick = () => navigate('settings');
+  pane.querySelectorAll('[data-fapp]').forEach((b) => {
+    b.onclick = async () => {
+      try {
+        await api(`/api/flows/runs/${b.dataset.fapp}/decide`, { method: 'POST', body: { decision: 'APPROVE' } });
+        toast('Approved!'); await reloadBootstrap(); renderHome(pane, navigate);
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+  pane.querySelectorAll('[data-frej]').forEach((b) => {
+    b.onclick = async () => {
+      try {
+        await api(`/api/flows/runs/${b.dataset.frej}/decide`, { method: 'POST', body: { decision: 'REJECT' } });
+        toast('Rejected.'); await reloadBootstrap(); renderHome(pane, navigate);
+      } catch (e) { toast(e.message, true); }
+    };
+  });
 
   renderDataTable('home-stages', {
     rows: [...d.stageMovements].reverse(),

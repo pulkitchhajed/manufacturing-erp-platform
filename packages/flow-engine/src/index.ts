@@ -4,6 +4,14 @@ import {
   PostingTrigger,
   STOCK_MOVING_TRIGGERS,
 } from '../../shared-types/src/index.ts';
+import {
+  collectExprVars,
+  collectFormulaVars,
+  findCircularFormulaFields,
+  type FieldDef,
+} from './field-rules.ts';
+
+export * from './field-rules.ts';
 
 export type FlowNodeType =
   | 'DOCUMENT'
@@ -29,6 +37,7 @@ export interface FlowNode {
   qrPolicy?: QrPolicy;
   stageKey?: string;
   customFields?: string[];
+  fieldDefs?: FieldDef[];
   expr?: JsonLogicExpr;
   maxRetries?: number;
   allowPartial?: boolean;
@@ -205,8 +214,81 @@ export function validateFlowGraph(graph: FlowGraph, opts: ValidateFlowOptions = 
   }
 
   const capturedFields = new Set<string>(LOCKED_STATUTORY_FIELDS);
+  const priorFieldsQualified = new Set<string>();
+  const nodeIndex = new Map(graph.nodes.map((n, idx) => [n.id, idx]));
   for (const node of graph.nodes) {
     for (const f of node.customFields ?? []) capturedFields.add(f);
+    for (const fd of node.fieldDefs ?? []) capturedFields.add(fd.key);
+  }
+
+  for (const node of graph.nodes) {
+    const flds = node.fieldDefs ?? [];
+    const localKeys = new Set(flds.map((f) => f.key));
+    const idx = nodeIndex.get(node.id) ?? 0;
+    const isValidRef = (ref: string) => {
+      if (localKeys.has(ref) || LOCKED_STATUTORY_FIELDS.includes(ref)) return true;
+      if (ref.startsWith('step.')) {
+        const [, targetNodeId, targetKey] = ref.split('.');
+        if (!targetNodeId || !targetKey) return false;
+        const targetNode = nodeMap.get(targetNodeId);
+        const targetIdx = nodeIndex.get(targetNodeId) ?? 999999;
+        if (!targetNode || targetIdx >= idx) return false;
+        return Boolean(targetNode.fieldDefs?.some((fd) => fd.key === targetKey) || targetNode.customFields?.includes(targetKey));
+      }
+      return priorFieldsQualified.has(ref);
+    };
+
+    // Circular formula blocker (within same step)
+    const cyclic = findCircularFormulaFields(flds);
+    if (cyclic.length > 0) {
+      issues.push({
+        severity: 'ERROR',
+        code: 'CIRCULAR_FORMULA',
+        nodeId: node.id,
+        message: `Circular calculation on step '${node.label}' involving field(s): ${cyclic.join(', ')}.`,
+      });
+    }
+
+    // Deleted / missing field dependency check + orphaned approval triggers
+    for (const fd of flds) {
+      const r = fd.rules;
+      if (!r) continue;
+      const refs = [
+        ...collectFormulaVars(r.formula),
+        ...collectExprVars(r.visibleWhen),
+        ...(r.validation?.minFromField ? [r.validation.minFromField] : []),
+        ...(r.validation?.maxFromField ? [r.validation.maxFromField] : []),
+        ...(r.triggers ?? []).flatMap((t) => collectExprVars(t.when)),
+      ];
+      for (const ref of refs) {
+        if (!isValidRef(ref)) {
+          issues.push({
+            severity: 'ERROR',
+            code: 'MISSING_FIELD_REF',
+            nodeId: node.id,
+            message: `Field '${fd.label}' on step '${node.label}' references missing field '${ref}'.`,
+          });
+        }
+      }
+      for (const t of r.triggers ?? []) {
+        if (t.action === 'REQUIRE_APPROVAL') {
+          const role = t.approverRole ?? '';
+          if (opts.activeRoles && (!role || !opts.activeRoles.has(role))) {
+            resolvedApprovers[`${node.id}:${fd.key}`] = 'TENANT_OWNER';
+            issues.push({
+              severity: 'WARNING',
+              code: 'ORPHAN_APPROVER_FALLBACK',
+              nodeId: node.id,
+              message: `Approval rule on '${fd.label}' points to role '${role || 'unset'}' with no active users; routing to immutable TENANT_OWNER.`,
+            });
+          } else {
+            resolvedApprovers[`${node.id}:${fd.key}`] = role || 'TENANT_OWNER';
+          }
+        }
+      }
+    }
+
+    for (const fd of flds) priorFieldsQualified.add(`step.${node.id}.${fd.key}`);
 
     if (node.postingTrigger && STOCK_MOVING_TRIGGERS.has(node.postingTrigger)) {
       if (node.qrPolicy === 'NONE' && !opts.allowQrBypass) {

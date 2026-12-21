@@ -1625,11 +1625,20 @@ export class ErpService {
     return { itemId: input.itemId, batchCode: input.batchCode, systemQty, countedQty: gate.qty, varianceQty, scanProof: gate.proof };
   }
 
-  /** Dynamic Report Builder runner + CSV exporter. */
+  /** Dynamic Report Builder runner + CSV exporter (also respects includeInReports on flow fields). */
   runSavedReport(ctx: SessionRecord, reportId?: string) {
     const rpt = reportId ? this.db.savedReports.find((r) => r.id === reportId && r.companyId === ctx.activeCompanyId) : undefined;
     const docs = this.db.documents.filter((d) => d.companyId === ctx.activeCompanyId);
-    const rows = docs.map((d) => ({
+    const runs = this.db.flowRuns.filter((r) => r.companyId === ctx.activeCompanyId);
+    const reportableKeys: string[] = [];
+    for (const fv of this.db.flowVersions.filter((f) => f.companyId === ctx.activeCompanyId)) {
+      for (const n of fv.graph.nodes ?? []) {
+        for (const fd of n.fieldDefs ?? []) {
+          if (fd.rules?.includeInReports && !reportableKeys.includes(fd.key)) reportableKeys.push(fd.key);
+        }
+      }
+    }
+    const rows: Array<Record<string, unknown>> = docs.map((d) => ({
       docType: d.docType,
       docNumber: d.docNumber,
       docDate: d.docDate,
@@ -1637,8 +1646,29 @@ export class ErpService {
       taxableTotal: d.taxableTotal,
       grandTotal: d.grandTotal,
     }));
-    const header = 'docType,docNumber,docDate,status,taxableTotal,grandTotal';
-    const csv = [header, ...rows.map((r) => `${r.docType},${r.docNumber},${r.docDate},${r.status},${r.taxableTotal},${r.grandTotal}`)].join('\n');
-    return { reportName: rpt?.reportName ?? 'All Documents Summary', rowCount: rows.length, rows, csv };
+    const csvSafe = (v: unknown) => {
+      const s = String(v ?? '');
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    if (reportableKeys.length > 0 && runs.length > 0) {
+      const flowRows = runs.map((r) => {
+        const merged: Record<string, unknown> = {};
+        for (const e of r.entries) Object.assign(merged, e.values);
+        const rec: Record<string, unknown> = {
+          docType: 'FLOW_RUN',
+          docNumber: r.id,
+          docDate: r.createdAt.slice(0, 10),
+          status: r.status,
+          taxableTotal: '',
+          grandTotal: '',
+        };
+        for (const k of reportableKeys) rec[k] = merged[k] ?? '';
+        return rec;
+      });
+      rows.push(...flowRows);
+    }
+    const cols = ['docType', 'docNumber', 'docDate', 'status', 'taxableTotal', 'grandTotal', ...reportableKeys];
+    const csv = [cols.join(','), ...rows.map((r) => cols.map((c) => csvSafe(r[c])).join(','))].join('\n');
+    return { reportName: rpt?.reportName ?? 'All Documents & Flow Fields Summary', rowCount: rows.length, rows, csv, reportableFlowFields: reportableKeys };
   }
 }

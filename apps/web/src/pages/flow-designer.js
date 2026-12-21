@@ -1,5 +1,15 @@
 import { state, api, reloadBootstrap } from '../api.js';
 import { esc, toast } from '../components/ui.js';
+import { openFieldRulesModal } from '../components/field-rules-modal.js';
+import {
+  buildAllFieldRefs,
+  countActiveRules,
+  describeFormula,
+  evaluateStepRules,
+  formatNumberValue,
+  getFieldAccessForRole,
+  getLookupOptions,
+} from '../lib/field-rules.js';
 
 export const DEFAULT_MENU = [
   { key: 'home', label: 'Home', visible: true, group: 'core' },
@@ -95,6 +105,9 @@ function rebuildLinearEdges(f) {
 let activeSubTab = 'gallery';
 let draftMenu = null;
 let walkIdx = 0;
+let previewRole = 'TENANT_OWNER';
+let walkEntries = [];
+let walkDraftVals = {};
 
 function getCompanyMenu() {
   const active = state.data.companies.find((c) => c.id === state.data.activeCompanyId);
@@ -107,14 +120,37 @@ function getCompanyMenu() {
   return merged;
 }
 
-function renderFieldPreviewInput(field) {
-  if (field.type === 'date') return `<div class="pv-inp">DD / MM / YYYY</div>`;
-  if (field.type === 'number') return `<div class="pv-inp">0</div>`;
-  if (field.type === 'qty') return `<div class="pv-inp">0.00 &nbsp; (kg / pcs / m / L)</div>`;
-  if (field.type === 'dropdown') return `<div class="pv-inp">Choose option ▾</div>`;
-  if (field.type === 'photo') return `<div class="pv-inp" style="border-style:dashed;text-align:center">📷 Tap to take or drop photo</div>`;
-  if (field.type === 'signature') return `<div class="pv-inp" style="border-style:dashed;height:48px;display:flex;align-items:center;justify-content:center">✍ Sign here</div>`;
-  return `<div class="pv-inp">Type ${esc(field.label.toLowerCase())}…</div>`;
+function renderFieldPreviewBadges(field) {
+  const r = field.rules;
+  if (!r) return '';
+  const badges = [];
+  if (r.formula) badges.push(`<span class="tg ok">auto</span>`);
+  if (r.lookup) badges.push(`<span class="tg">list</span>`);
+  if (r.visibleWhen) badges.push(`<span class="tg wn">only if…</span>`);
+  if ((r.triggers || []).some((t) => t.action === 'REQUIRE_APPROVAL')) badges.push(`<span class="tg er">approval</span>`);
+  return badges.length ? `<div class="pv-badges">${badges.join('')}</div>` : '';
+}
+
+function renderFieldPreviewInput(field, labelMap = {}, access = 'EDIT') {
+  if (access === 'HIDDEN') return `<div class="pv-inp" style="font-style:italic">Hidden for this role</div>`;
+  const r = field.rules || {};
+  const roTag = access === 'VIEW' || (r.formula && r.formulaReadOnly !== false) ? ' · locked' : '';
+  let box = `<div class="pv-inp">Type ${esc(field.label.toLowerCase())}…${roTag}</div>`;
+  if (r.lookup) box = `<div class="pv-inp">Choose from ${esc(r.lookup.source.replace(/_/g, ' ').toLowerCase())} ▾</div>`;
+  else if (r.formula) {
+    const fTxt = describeFormula(r.formula, labelMap);
+    box = `<div class="pv-inp" style="background:var(--sb);color:var(--ink)">${esc(formatNumberValue(0, r.format))} <span class="sm mu">(auto${roTag})</span></div>`;
+    if (r.showCalculation?.onScreen !== false) {
+      box += `<div class="calc-line">Calculation: ${esc(fTxt)}</div>`;
+    }
+  } else if (field.type === 'date') box = `<div class="pv-inp">${r.defaultValue === '__TODAY__' ? 'Today (auto-filled)' : 'DD / MM / YYYY'}${roTag}</div>`;
+  else if (field.type === 'number') box = `<div class="pv-inp">${esc(r.defaultValue !== undefined && r.defaultValue !== null ? r.defaultValue : '0')}${roTag}</div>`;
+  else if (field.type === 'qty') box = `<div class="pv-inp">0.00 &nbsp; (kg / pcs / m / L)${roTag}</div>`;
+  else if (field.type === 'dropdown') box = `<div class="pv-inp">Choose option ▾</div>`;
+  else if (field.type === 'photo') box = `<div class="pv-inp" style="border-style:dashed;text-align:center">📷 Tap to take or drop photo</div>`;
+  else if (field.type === 'signature') box = `<div class="pv-inp" style="border-style:dashed;height:48px;display:flex;align-items:center;justify-content:center">✍ Sign here</div>`;
+  if (r.helperText) box += `<div class="sm mu" style="margin-top:4px">${esc(r.helperText)}</div>`;
+  return box;
 }
 
 export function renderFlowDesigner(pane, navigate) {
@@ -295,23 +331,61 @@ export function renderFlowDesigner(pane, navigate) {
     return;
   }
 
-  // MODE B: TRY AS STAFF (Click-through walkthrough!)
+  // MODE B: TRY AS STAFF (Live interactive walkthrough with formulas, breakdowns & checks!)
   if (activeSubTab === 'walk') {
     const cur = f.nodes[walkIdx] || f.nodes[0];
     const flds = normalizeFields(cur);
+    const { labelMap } = buildAllFieldRefs(f, walkIdx);
+    const priorEntries = walkEntries.slice(0, walkIdx).filter(Boolean);
+    const evalRes = evaluateStepRules(flds, walkDraftVals, priorEntries, previewRole, labelMap);
+    walkDraftVals = evalRes.values;
+
     pane.innerHTML = `
       <div class="hd">
-        <div><h1>Try your flow as a staff member</h1><p class="mu">Step through every page exactly the way your team will see it.</p></div>
-        <button class="btn" id="wk-edit">Edit this page</button>
+        <div><h1>Try your flow as a staff member</h1><p class="mu">Type numbers to test live formulas, calculation lines, show/hide rules, warnings &amp; approvals.</p></div>
+        <div class="row">
+          <select id="wk-role" style="width:auto">
+            ${['TENANT_OWNER', 'Store Keeper', 'Quality Inspector', 'Purchase Manager', 'Accountant', 'Sales Exec'].map((r) => `<option value="${esc(r)}" ${previewRole === r ? 'selected' : ''}>Try as: ${esc(r === 'TENANT_OWNER' ? 'Owner' : r)}</option>`).join('')}
+          </select>
+          <button class="btn" id="wk-edit">Edit this page</button>
+        </div>
       </div>
       ${tabsHtml}
-      <div class="preview-frame" style="max-width:700px">
+      <div class="preview-frame" style="max-width:740px">
         <div class="pv-bar"><span><b>Page ${walkIdx + 1} of ${f.nodes.length}</b></span><span>Filled by: ${esc(cur.roleRef || 'Anyone')}</span></div>
         <div class="pv-body">
           <div class="sm mu">${esc(friendlyStepType(cur.type))}</div>
           <h2 style="font-size:23px">${esc(cur.label)}</h2>
           ${cur.qrPolicy && cur.qrPolicy !== 'NONE' ? `<div class="pv-qr"><span><b>QR Check:</b> ${esc(QR_OPTIONS.find((q) => q.value === cur.qrPolicy)?.label || '')}</span><span class="tg" style="background:#fff;color:var(--pri-ink)">[ Scan QR ]</span></div>` : ''}
-          <div class="g c2">${flds.length ? flds.map((fld) => `<div class="pv-field"><span style="font-size:12px;font-weight:600">${esc(fld.label)}${fld.required ? ' <span style="color:var(--err)">*</span>' : ''}</span>${renderFieldPreviewInput(fld)}</div>`).join('') : '<div class="empty">No fields on this page yet.</div>'}</div>
+          ${evalRes.warnings.map((w) => `<div class="warn-box">⚠ ${esc(w.message)}</div>`).join('')}
+          ${evalRes.alerts.map((a) => `<div class="alert-box">🔔 ${esc(a.message)}</div>`).join('')}
+          ${evalRes.approvals.map((a) => `<div class="appr-box">✋ <b>Approval required (${esc(a.approverRole === 'TENANT_OWNER' ? 'Owner' : a.approverRole)}):</b> ${esc(a.message)}</div>`).join('')}
+          <div class="g c2">
+            ${flds.length ? flds.map((fld) => {
+              if (!evalRes.visibleMap[fld.key]) return '';
+              const acc = evalRes.accessMap[fld.key];
+              const r = fld.rules || {};
+              const locked = acc === 'VIEW' || Boolean(r.formula && r.formulaReadOnly !== false);
+              const val = evalRes.values[fld.key] ?? '';
+              const fr = evalRes.formulaResults[fld.key];
+              const opts = r.lookup ? getLookupOptions(r.lookup.source, state.data, priorEntries, r.lookup.sourceNodeId) : [];
+              let inp = `<input data-wkf="${esc(fld.key)}" value="${esc(val)}" ${locked ? 'readonly' : ''} placeholder="Type ${esc(fld.label.toLowerCase())}…"/>`;
+              if (r.lookup && opts.length) {
+                inp = `<select data-wkf="${esc(fld.key)}" ${locked ? 'disabled' : ''}><option value="">Choose…</option>${opts.map((o) => `<option value="${esc(o.value)}" ${String(val) === o.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
+              } else if (fld.type === 'date') {
+                inp = `<input type="date" data-wkf="${esc(fld.key)}" value="${esc(val)}" ${locked ? 'readonly' : ''}/>`;
+              } else if (fld.type === 'number' || fld.type === 'qty') {
+                inp = `<input type="number" step="any" data-wkf="${esc(fld.key)}" value="${esc(val)}" ${locked ? 'readonly' : ''} placeholder="0"/>`;
+              }
+              return `
+                <div class="pv-field ${locked ? 'readonly' : ''}">
+                  <div class="between"><span style="font-size:12px;font-weight:600">${esc(fld.label)}${fld.required ? ' <span style="color:var(--err)">*</span>' : ''}</span>${renderFieldPreviewBadges(fld)}</div>
+                  <div style="margin-top:5px">${inp}</div>
+                  ${fr && r.showCalculation?.onScreen !== false ? `<div class="calc-line">${fr.error ? `⚠ ${esc(fr.error)}` : `Calculation: ${esc(fr.breakdownText)}`}</div>` : ''}
+                  ${r.helperText ? `<div class="sm mu" style="margin-top:4px">${esc(r.helperText)}</div>` : ''}
+                </div>`;
+            }).join('') : '<div class="empty">No fields on this page yet.</div>'}
+          </div>
           <div class="between" style="border-top:1px solid var(--line);padding-top:14px">
             <button class="btn" id="wk-prev" ${walkIdx === 0 ? 'disabled' : ''}>← Previous page</button>
             ${walkIdx < f.nodes.length - 1
@@ -321,12 +395,43 @@ export function renderFlowDesigner(pane, navigate) {
         </div>
       </div>`;
     bindTabs();
+    pane.querySelector('#wk-role').onchange = (e) => { previewRole = e.target.value; renderFlowDesigner(pane, navigate); };
     pane.querySelector('#wk-edit').onclick = () => { state.selNodeIdx = walkIdx; activeSubTab = 'flow'; renderFlowDesigner(pane, navigate); };
-    pane.querySelector('#wk-prev').onclick = () => { walkIdx = Math.max(0, walkIdx - 1); renderFlowDesigner(pane, navigate); };
+    pane.querySelectorAll('[data-wkf]').forEach((el) => {
+      el.onchange = () => {
+        const key = el.dataset.wkf;
+        walkDraftVals[key] = el.value;
+        const fld = flds.find((x) => x.key === key);
+        if (fld?.rules?.lookup?.copyMap?.length) {
+          const opts = getLookupOptions(fld.rules.lookup.source, state.data, priorEntries, fld.rules.lookup.sourceNodeId);
+          const hit = opts.find((o) => o.value === el.value);
+          if (hit) fld.rules.lookup.copyMap.forEach((m) => { if (hit.attrs[m.sourceAttr] !== undefined) walkDraftVals[m.targetFieldKey] = hit.attrs[m.sourceAttr]; });
+        }
+        renderFlowDesigner(pane, navigate);
+      };
+    });
+    pane.querySelector('#wk-prev').onclick = () => {
+      walkIdx = Math.max(0, walkIdx - 1);
+      walkDraftVals = structuredClone(walkEntries[walkIdx]?.values || {});
+      renderFlowDesigner(pane, navigate);
+    };
     const nx = pane.querySelector('#wk-next');
-    if (nx) nx.onclick = () => { walkIdx++; renderFlowDesigner(pane, navigate); };
+    if (nx) nx.onclick = () => {
+      const check = evaluateStepRules(flds, walkDraftVals, priorEntries, previewRole, labelMap);
+      if (check.errors.length) return toast(check.errors[0].message, true);
+      walkEntries[walkIdx] = { nodeId: cur.id, label: cur.label, values: { ...check.values } };
+      walkIdx++;
+      walkDraftVals = structuredClone(walkEntries[walkIdx]?.values || {});
+      renderFlowDesigner(pane, navigate);
+    };
     const dn = pane.querySelector('#wk-done');
-    if (dn) dn.onclick = () => { toast('Walkthrough complete! Click "Save & publish" when ready.'); activeSubTab = 'gallery'; renderFlowDesigner(pane, navigate); };
+    if (dn) dn.onclick = () => {
+      const check = evaluateStepRules(flds, walkDraftVals, priorEntries, previewRole, labelMap);
+      if (check.errors.length) return toast(check.errors[0].message, true);
+      walkEntries = []; walkDraftVals = {};
+      toast(check.approvals.length ? 'Walkthrough complete! (In live mode this pauses for approval.)' : 'Walkthrough complete! Click "Save & publish" when ready.');
+      activeSubTab = 'gallery'; renderFlowDesigner(pane, navigate);
+    };
     return;
   }
 
@@ -381,22 +486,28 @@ export function renderFlowDesigner(pane, navigate) {
           <button class="btn sm p" id="fld-add">+ Add field</button>
         </div>
         <div>
-          ${selFields.length ? selFields.map((fld, fi) => `
+          ${selFields.length ? selFields.map((fld, fi) => {
+            const rc = countActiveRules(fld.rules);
+            return `
             <div class="field-row">
               <input data-flbl="${fi}" value="${esc(fld.label)}" placeholder="Field name" />
               <select data-ftype="${fi}">${FIELD_TYPES.map((ft) => `<option value="${ft.value}" ${fld.type === ft.value ? 'selected' : ''}>${esc(ft.label)}</option>`).join('')}</select>
               <label style="margin:0;white-space:nowrap;font-weight:500"><input type="checkbox" data-freq="${fi}" ${fld.required ? 'checked' : ''}/> Req</label>
+              <button class="btn sm ${rc ? 'p' : ''}" data-frules="${fi}" title="Set formulas, auto-fill, checks, show/hide, alerts &amp; reuse">⚙ Rules${rc ? ` (${rc})` : ''}</button>
               <button class="btn sm" data-fup="${fi}" ${fi === 0 ? 'disabled' : ''}>↑</button>
               <button class="btn sm d" data-fdel="${fi}">×</button>
-            </div>`).join('') : '<p class="sm mu">No custom fields yet. Click <b>+ Add field</b> above to design this page.</p>'}
+            </div>`;
+          }).join('') : '<p class="sm mu">No custom fields yet. Click <b>+ Add field</b> above to design this page.</p>'}
         </div>
       </div>
 
       <!-- RIGHT: LIVE SCREEN PREVIEW -->
       <div class="preview-frame">
         <div class="pv-bar">
-          <span><b>Live page preview</b> — what your staff sees</span>
-          <span>Step ${state.selNodeIdx + 1} of ${f.nodes.length}</span>
+          <span><b>Live page preview</b> — Step ${state.selNodeIdx + 1} of ${f.nodes.length}</span>
+          <select id="pv-role" style="width:auto;padding:3px 7px;font-size:11.5px">
+            ${['TENANT_OWNER', 'Store Keeper', 'Quality Inspector', 'Purchase Manager', 'Accountant', 'Sales Exec'].map((r) => `<option value="${esc(r)}" ${previewRole === r ? 'selected' : ''}>Preview as: ${esc(r === 'TENANT_OWNER' ? 'Owner' : r)}</option>`).join('')}
+          </select>
         </div>
         <div class="pv-body">
           <div class="between">
@@ -414,11 +525,20 @@ export function renderFlowDesigner(pane, navigate) {
             </div>` : ''}
 
           <div class="g c2">
-            ${selFields.length ? selFields.map((fld) => `
-              <div class="pv-field">
-                <span style="font-size:12px;font-weight:600">${esc(fld.label)}${fld.required ? ' <span style="color:var(--err)">*</span>' : ''}</span>
-                ${renderFieldPreviewInput(fld)}
-              </div>`).join('') : '<div class="empty" style="grid-column:1/-1;border:1px dashed var(--bd);border-radius:10px">Add fields on the left to watch this page build live!</div>'}
+            ${selFields.length ? (() => {
+              const { labelMap } = buildAllFieldRefs(f, state.selNodeIdx);
+              return selFields.map((fld) => {
+                const acc = getFieldAccessForRole(fld, previewRole);
+                return `
+                  <div class="pv-field ${acc === 'HIDDEN' ? 'hidden-role' : acc === 'VIEW' ? 'readonly' : ''}">
+                    <div class="between">
+                      <span style="font-size:12px;font-weight:600">${esc(fld.label)}${fld.required ? ' <span style="color:var(--err)">*</span>' : ''}</span>
+                      ${renderFieldPreviewBadges(fld)}
+                    </div>
+                    ${renderFieldPreviewInput(fld, labelMap, acc)}
+                  </div>`;
+              }).join('');
+            })() : '<div class="empty" style="grid-column:1/-1;border:1px dashed var(--bd);border-radius:10px">Add fields on the left to watch this page build live!</div>'}
           </div>
 
           <div class="between" style="border-top:1px solid var(--line);padding-top:12px;margin-top:4px">
@@ -506,11 +626,43 @@ export function renderFlowDesigner(pane, navigate) {
     pane.querySelectorAll('[data-freq]').forEach((el) => {
       el.onchange = () => { pushUndo(); selFields[+el.dataset.freq].required = el.checked; renderFlowDesigner(pane, navigate); };
     });
+    pane.querySelectorAll('[data-frules]').forEach((el) => {
+      el.onclick = () => {
+        const fi = +el.dataset.frules;
+        openFieldRulesModal(f, state.selNodeIdx, fi, (updatedRules) => {
+          pushUndo();
+          if (updatedRules === undefined) delete selFields[fi].rules;
+          else selFields[fi].rules = updatedRules;
+          renderFlowDesigner(pane, navigate);
+        });
+      };
+    });
+    const pvRoleEl = pane.querySelector('#pv-role');
+    if (pvRoleEl) pvRoleEl.onchange = (e) => { previewRole = e.target.value; renderFlowDesigner(pane, navigate); };
     pane.querySelectorAll('[data-fup]').forEach((el) => {
       el.onclick = () => { const i = +el.dataset.fup; if (i > 0) { pushUndo(); const [x] = selFields.splice(i, 1); selFields.splice(i - 1, 0, x); syncLegacyCustomFields(sel); renderFlowDesigner(pane, navigate); } };
     });
     pane.querySelectorAll('[data-fdel]').forEach((el) => {
-      el.onclick = () => { pushUndo(); selFields.splice(+el.dataset.fdel, 1); syncLegacyCustomFields(sel); renderFlowDesigner(pane, navigate); };
+      el.onclick = () => {
+        const idx = +el.dataset.fdel;
+        const targetKey = selFields[idx].key;
+        const deps = [];
+        for (const n of f.nodes) {
+          for (const fd of normalizeFields(n)) {
+            if (fd.key === targetKey && n.id === sel.id) continue;
+            const rJson = JSON.stringify(fd.rules || {});
+            if (rJson.includes(`"${targetKey}"`) || rJson.includes(`"step.${sel.id}.${targetKey}"`)) {
+              deps.push(`${n.label} → ${fd.label}`);
+            }
+          }
+        }
+        const rptDeps = (state.data.savedReports || []).filter((rp) => (rp.requiredFields || []).includes(targetKey)).map((rp) => `Report: ${rp.reportName}`);
+        const allDeps = [...deps, ...rptDeps];
+        if (allDeps.length) {
+          return toast(`Cannot delete "${selFields[idx].label}" — still used by: ${allDeps.slice(0, 2).join(', ')}. Update those first.`, true);
+        }
+        pushUndo(); selFields.splice(idx, 1); syncLegacyCustomFields(sel); renderFlowDesigner(pane, navigate);
+      };
     });
   }
 

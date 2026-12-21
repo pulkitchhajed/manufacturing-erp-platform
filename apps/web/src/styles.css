@@ -88,7 +88,19 @@ pre.code { background: #1c1c1a; color: #e9f1ec; padding: 12px; border-radius: 8p
 .pv-field { border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; background: var(--bg); }
 .pv-field .pv-inp { margin-top: 5px; background: #fff; border: 1px solid var(--bd); border-radius: 7px; padding: 7px 10px; font-size: 12.5px; color: var(--mu); }
 .pv-qr { border: 1.5px dashed var(--pri); background: var(--pri-soft); color: var(--pri-ink); border-radius: 10px; padding: 12px; font-size: 12.5px; display: flex; justify-content: space-between; align-items: center; }
-.field-row { display: grid; grid-template-columns: 1.4fr 1fr auto auto auto; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.field-row { display: grid; grid-template-columns: 1.35fr 0.9fr auto auto auto auto; gap: 6px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.calc-line { margin-top: 5px; font-size: 11.5px; color: var(--pri-ink); background: #f3f7f4; border-radius: 6px; padding: 4px 8px; }
+.pv-badges { display: flex; gap: 4px; flex-wrap: wrap; }
+.pill-btn { padding: 4px 9px; border-radius: 99px; border: 1px solid var(--bd); background: var(--sb); font: 500 11.5px inherit; cursor: pointer; color: var(--ink); }
+.pill-btn:hover { border-color: var(--pri); background: var(--pri-soft); color: var(--pri-ink); }
+.pill-btn.op { background: #fff; font-weight: 700; min-width: 28px; text-align: center; }
+.rule-box { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.trig-row { background: #fff; border: 1px solid var(--bd); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.warn-box { background: var(--wn-bg); color: var(--wn); border: 1px solid #e7c27d; border-radius: 9px; padding: 9px 12px; font-size: 12.5px; }
+.alert-box { background: #eef4fb; color: #1b4f8c; border: 1px solid #b9d1ec; border-radius: 9px; padding: 9px 12px; font-size: 12.5px; }
+.appr-box { background: #fff5f4; color: var(--err); border: 1px solid #f3c7c2; border-radius: 9px; padding: 9px 12px; font-size: 12.5px; }
+.pv-field.readonly .pv-inp { background: var(--sb); color: var(--ink); }
+.pv-field.hidden-role { opacity: 0.48; border-style: dashed; }
 .menu-row { display: grid; grid-template-columns: auto 1fr auto auto auto; gap: 10px; align-items: center; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
 .helper-bar { background: #f3f7f4; border: 1px solid #d5e5da; color: #264835; border-radius: 11px; padding: 11px 15px; font-size: 13.5px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .flow-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }

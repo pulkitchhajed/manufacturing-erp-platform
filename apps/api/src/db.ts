@@ -430,9 +430,21 @@ export class ErpDatabase {
     companyId: string;
     flowVersionId: string;
     flowName: string;
-    status: 'IN_PROGRESS' | 'COMPLETED';
+    status: 'IN_PROGRESS' | 'WAITING_APPROVAL' | 'COMPLETED' | 'REJECTED';
     currentStepIdx: number;
-    entries: Array<{ nodeId: string; label: string; values: Record<string, unknown>; completedBy: string; completedAt: string }>;
+    entries: Array<{
+      nodeId: string;
+      label: string;
+      values: Record<string, unknown>;
+      breakdowns?: Record<string, string>;
+      completedBy: string;
+      completedAt: string;
+    }>;
+    pendingApprovals?: Array<{ fieldKey: string; approverRole: string; message: string }>;
+    warnings?: Array<{ fieldKey: string; message: string }>;
+    alerts?: Array<{ fieldKey: string; message: string }>;
+    approvedByUserId?: string;
+    approvedAt?: string;
     createdAt: string;
     completedAt?: string;
   }> = [];
