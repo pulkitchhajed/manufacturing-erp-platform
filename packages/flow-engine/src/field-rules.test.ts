@@ -14,6 +14,11 @@ import {
   evaluateFormula as browserEvalFormula,
   evaluateStepRules as browserEvalStepRules,
 } from '../../../apps/web/src/lib/field-rules.js';
+import {
+  STARTER_KITS,
+  buildSampleFieldValues,
+  runPlainQualityCheck,
+} from '../../../apps/web/src/lib/starter-kits.js';
 
 describe('Field Rules & Explainable Calculation Engine', () => {
   it('computes formula value and plain-English breakdown with cross-step refs from above', () => {
@@ -136,5 +141,24 @@ describe('Field Rules & Explainable Calculation Engine', () => {
     assert.equal(res.valid, false);
     assert.ok(res.issues.some((i) => i.code === 'CIRCULAR_FORMULA'));
     assert.ok(res.issues.some((i) => i.code === 'MISSING_FIELD_REF'));
+  });
+
+  it('validates all 4 ready-made starter kits pass both server DAG validation and plain quality check with zero errors', () => {
+    assert.equal(STARTER_KITS.length, 4);
+    for (const kit of STARTER_KITS) {
+      const graph = kit.graph() as FlowGraph;
+      const serverCheck = validateFlowGraph(graph);
+      assert.equal(serverCheck.valid, true, `${kit.id} failed server validation: ${JSON.stringify(serverCheck.issues)}`);
+      const plainCheck = runPlainQualityCheck(graph);
+      assert.equal(plainCheck.ready, true, `${kit.id} failed plain quality check: ${JSON.stringify(plainCheck.checks)}`);
+
+      // Verify 1-click sample values evaluate formulas cleanly without errors
+      const prior: Array<{ nodeId: string; label: string; values: Record<string, unknown> }> = [];
+      for (const n of graph.nodes) {
+        const sample = buildSampleFieldValues(n.fieldDefs ?? []);
+        const stepOut = browserEvalStepRules(n.fieldDefs ?? [], sample, prior, 'TENANT_OWNER');
+        prior.push({ nodeId: n.id, label: n.label, values: stepOut.values });
+      }
+    }
   });
 });

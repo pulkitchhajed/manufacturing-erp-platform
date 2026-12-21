@@ -10,6 +10,45 @@ import {
   getFieldAccessForRole,
   getLookupOptions,
 } from '../lib/field-rules.js';
+import {
+  STARTER_KITS,
+  buildSampleFieldValues,
+  quickFieldChipsForNode,
+  runPlainQualityCheck,
+} from '../lib/starter-kits.js';
+
+const DRAFT_KEY_PREFIX = 'erp_flow_draft_v2_';
+function saveDraftLocal() {
+  try {
+    const cid = state.data?.activeCompanyId || 'default';
+    if (state.draftFlow) localStorage.setItem(DRAFT_KEY_PREFIX + cid, JSON.stringify(state.draftFlow));
+  } catch { /* ignore quota */ }
+}
+function loadDraftLocal() {
+  try {
+    const cid = state.data?.activeCompanyId || 'default';
+    const raw = localStorage.getItem(DRAFT_KEY_PREFIX + cid);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+function clearDraftLocal() {
+  try {
+    const cid = state.data?.activeCompanyId || 'default';
+    localStorage.removeItem(DRAFT_KEY_PREFIX + cid);
+  } catch { /* ignore */ }
+}
+
+function renderQualityBar(flow) {
+  const q = runPlainQualityCheck(flow);
+  return `
+    <div class="quality-bar ${q.ready ? 'ready' : ''}">
+      <div style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center">
+        <b class="sm">${q.ready ? '✓ Flow quality check — Ready to go live' : 'Flow quality check — A few items to fix'}</b>
+        <span class="tg ${q.ready ? 'ok' : 'wn'}">${q.passed}/${q.total} Ready</span>
+      </div>
+      ${q.checks.map((c) => `<div class="quality-item"><span style="color:${c.ok ? 'var(--pri)' : 'var(--err)'};font-weight:700">${c.ok ? '✓' : '!'}</span><span>${esc(c.label)}</span></div>`).join('')}
+    </div>`;
+}
 
 export const DEFAULT_MENU = [
   { key: 'home', label: 'Home', visible: true, group: 'core' },
@@ -154,22 +193,51 @@ function renderFieldPreviewInput(field, labelMap = {}, access = 'EDIT') {
 }
 
 export function renderFlowDesigner(pane, navigate) {
+  if (!state.draftFlow) {
+    const saved = loadDraftLocal();
+    if (saved) state.draftFlow = saved;
+  } else {
+    saveDraftLocal();
+  }
+
   const tabsHtml = `
-    <div class="tabs">
-      <button class="${activeSubTab === 'gallery' ? 'on' : ''}" id="tab-fd-gallery">See all pages</button>
-      <button class="${activeSubTab === 'flow' ? 'on' : ''}" id="tab-fd-flow">Edit a step &amp; fields</button>
-      <button class="${activeSubTab === 'walk' ? 'on' : ''}" id="tab-fd-walk">Try as staff</button>
-      <button class="${activeSubTab === 'menu' ? 'on' : ''}" id="tab-fd-menu">Change menu bar</button>
+    <div class="between">
+      <div class="stepper-bar">
+        <button class="step-pill ${activeSubTab === 'gallery' ? 'on' : ''}" id="tab-fd-gallery"><span class="sn">1</span> Preview pages</button>
+        <span class="mu">→</span>
+        <button class="step-pill ${activeSubTab === 'flow' ? 'on' : ''}" id="tab-fd-flow"><span class="sn">2</span> Edit steps &amp; rules</button>
+        <span class="mu">→</span>
+        <button class="step-pill ${activeSubTab === 'walk' ? 'on' : ''}" id="tab-fd-walk"><span class="sn">3</span> Test it</button>
+        <span class="mu">→</span>
+        <button class="step-pill" id="tab-fd-golive"><span class="sn">4</span> Go live</button>
+      </div>
+      <button class="btn sm ${activeSubTab === 'menu' ? 'p' : ''}" id="tab-fd-menu">Customize sidebar</button>
     </div>`;
+
+  const publishNow = async () => {
+    const curFlow = state.draftFlow;
+    if (!curFlow) return toast('Pick a starter flow first.', true);
+    try {
+      const live = state.data.flows[0];
+      const res = await api('/api/flows/publish', { method: 'POST', body: { docType: live?.docType || curFlow.docType || 'PRODUCTION_ROUTING', name: live?.name || 'My Company Flow', graph: curFlow } });
+      clearDraftLocal();
+      toast(`Live! Open "${res.flow.name}" in the left menu under My live flows.`);
+      await reloadBootstrap();
+      location.hash = `#/run-flow?id=${res.flow.id}`;
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    } catch (e) { toast(e.message, true); }
+  };
 
   const bindTabs = () => {
     const g = pane.querySelector('#tab-fd-gallery');
     const fl = pane.querySelector('#tab-fd-flow');
     const w = pane.querySelector('#tab-fd-walk');
+    const gl = pane.querySelector('#tab-fd-golive');
     const m = pane.querySelector('#tab-fd-menu');
     if (g) g.onclick = () => { activeSubTab = 'gallery'; renderFlowDesigner(pane, navigate); };
     if (fl) fl.onclick = () => { activeSubTab = 'flow'; renderFlowDesigner(pane, navigate); };
-    if (w) w.onclick = () => { activeSubTab = 'walk'; walkIdx = 0; renderFlowDesigner(pane, navigate); };
+    if (w) w.onclick = () => { activeSubTab = 'walk'; walkIdx = 0; walkEntries = []; walkDraftVals = {}; renderFlowDesigner(pane, navigate); };
+    if (gl) gl.onclick = publishNow;
     if (m) m.onclick = () => { activeSubTab = 'menu'; draftMenu = getCompanyMenu(); renderFlowDesigner(pane, navigate); };
   };
 
@@ -216,47 +284,34 @@ export function renderFlowDesigner(pane, navigate) {
   const f = state.draftFlow;
   if (!f) {
     pane.innerHTML = `
-      <div class="hd"><div><h1>Design your flow</h1><p class="mu">Start with a simple template or build from scratch — zero technical words needed.</p></div></div>
+      <div class="hd"><div><h1>Pick a ready-made starter flow</h1><p class="mu">Each kit already includes smart calculations, QR checks, and approvals — edit anything after clicking.</p></div></div>
       ${tabsHtml}
-      <div class="pn g" style="max-width:600px">
-        <h3>Choose how you want to start</h3>
-        <div class="g c2">
-          <button class="btn p" id="fd-new-hyb">Factory + Outside Vendor Flow</button>
-          <button class="btn" id="fd-new-buy">Simple Purchase → Store Flow</button>
-          <button class="btn" id="fd-new-blank">Blank (Start with 1 step)</button>
-        </div>
-      </div>`;
+      <div class="kit-grid" style="max-width:820px">
+        ${STARTER_KITS.map((k) => `
+          <button type="button" class="kit-card" data-kit="${esc(k.id)}">
+            <div style="font-size:24px">${k.icon}</div>
+            <b style="font-size:15.5px">${esc(k.title)}</b>
+            <span class="sm mu">${esc(k.subtitle)}</span>
+            <span class="tg ok" style="align-self:flex-start;margin-top:6px">Use this kit →</span>
+          </button>`).join('')}
+      </div>
+      <div><button class="btn sm" id="fd-new-blank">Or start with 1 blank step</button></div>`;
     bindTabs();
-    pane.querySelector('#fd-new-hyb').onclick = () => {
-      state.draftFlow = {
-        schemaVersion: 2, docType: 'PRODUCTION_ROUTING', entryNodeId: 's1',
-        nodes: [
-          { id: 's1', type: 'DOCUMENT', label: 'Take raw material', roleRef: 'Store Keeper', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'ISSUE_MATERIAL_TO_WIP', customFields: ['machine_name'], fieldDefs: [{ key: 'machine_name', label: 'Machine name', type: 'text', required: true }, { key: 'planned_qty', label: 'Quantity taken', type: 'qty', required: true }] },
-          { id: 's2', type: 'OUTSIDE_OPERATION', label: 'Send to vendor', roleRef: 'Store Keeper', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'ISSUE_TO_JOB_WORKER', customFields: ['vendor_name'], fieldDefs: [{ key: 'vendor_name', label: 'Vendor name', type: 'dropdown', required: true }, { key: 'return_date', label: 'Expected back date', type: 'date', required: false }] },
-          { id: 's3', type: 'OUTSIDE_OPERATION_RETURN', label: 'Receive back', roleRef: 'Store Keeper', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'RECEIVE_FROM_JOB_WORKER', customFields: ['good_qty'], fieldDefs: [{ key: 'good_qty', label: 'Good quantity received', type: 'qty', required: true }, { key: 'scrap_photo', label: 'Photo of returned lot', type: 'photo', required: false }] },
-          { id: 's4', type: 'QC_CHECK', label: 'Quality check', roleRef: 'Quality Inspector', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'POST_QC_TO_STORE', customFields: ['checked_by'], fieldDefs: [{ key: 'checked_by', label: 'Inspector signature', type: 'signature', required: true }] },
-          { id: 's5', type: 'DOCUMENT', label: 'Pack finished goods', roleRef: 'Store Keeper', qrPolicy: 'PRINT_NEW_LABELS', postingTrigger: 'RECORD_OUTPUT_FG', customFields: ['box_count'], fieldDefs: [{ key: 'box_count', label: 'Boxes packed', type: 'number', required: true }] },
-        ],
-        edges: [{ from: 's1', to: 's2' }, { from: 's2', to: 's3' }, { from: 's3', to: 's4' }, { from: 's4', to: 's5' }],
+    pane.querySelectorAll('[data-kit]').forEach((b) => {
+      b.onclick = () => {
+        const kit = STARTER_KITS.find((x) => x.id === b.dataset.kit);
+        if (!kit) return;
+        state.draftFlow = kit.graph();
+        state.selNodeIdx = 0;
+        activeSubTab = 'gallery';
+        saveDraftLocal();
+        toast(`Loaded "${kit.title}" — preview every page or click Go live!`);
+        renderFlowDesigner(pane, navigate);
       };
-      state.selNodeIdx = 0; renderFlowDesigner(pane, navigate);
-    };
-    pane.querySelector('#fd-new-buy').onclick = () => {
-      state.draftFlow = {
-        schemaVersion: 2, docType: 'PURCHASE_CYCLE', entryNodeId: 'p1',
-        nodes: [
-          { id: 'p1', type: 'DOCUMENT', label: 'Order from supplier', roleRef: 'Purchase Manager', qrPolicy: 'NONE', fieldDefs: [{ key: 'supplier', label: 'Supplier', type: 'dropdown', required: true }, { key: 'expected_date', label: 'Need by date', type: 'date', required: false }] },
-          { id: 'p2', type: 'DOCUMENT', label: 'Receive at gate', roleRef: 'Store Keeper', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'RECEIPT_TO_QC_HOLD', fieldDefs: [{ key: 'vehicle_no', label: 'Vehicle number', type: 'text', required: false }, { key: 'recv_qty', label: 'Received quantity', type: 'qty', required: true }] },
-          { id: 'p3', type: 'QC_CHECK', label: 'Quality check', roleRef: 'Quality Inspector', qrPolicy: 'MANDATORY_SCAN_AND_QTY', postingTrigger: 'POST_QC_TO_STORE', fieldDefs: [{ key: 'notes', label: 'Check notes', type: 'text', required: false }] },
-          { id: 'p4', type: 'DOCUMENT', label: 'Enter supplier bill', roleRef: 'Accountant', qrPolicy: 'NONE', postingTrigger: 'POST_PURCHASE_BILL_AP', fieldDefs: [{ key: 'bill_no', label: 'Supplier bill number', type: 'text', required: true }] },
-        ],
-        edges: [{ from: 'p1', to: 'p2' }, { from: 'p2', to: 'p3' }, { from: 'p3', to: 'p4' }],
-      };
-      state.selNodeIdx = 0; renderFlowDesigner(pane, navigate);
-    };
+    });
     pane.querySelector('#fd-new-blank').onclick = () => {
-      state.draftFlow = { schemaVersion: 2, docType: 'CUSTOM_FLOW', entryNodeId: 's1', nodes: [{ id: 's1', type: 'CUSTOM_STEP', label: 'First step', roleRef: 'Tenant Owner', qrPolicy: 'NONE', fieldDefs: [{ key: 'notes', label: 'Notes', type: 'text', required: false }] }], edges: [] };
-      state.selNodeIdx = 0; renderFlowDesigner(pane, navigate);
+      state.draftFlow = { schemaVersion: 2, docType: 'CUSTOM_FLOW', entryNodeId: 's1', nodes: [{ id: 's1', type: 'CUSTOM_STEP', label: 'First step', roleRef: 'Tenant Owner', qrPolicy: 'NONE', customFields: ['notes'], fieldDefs: [{ key: 'notes', label: 'Notes', type: 'text', required: false }] }], edges: [] };
+      state.selNodeIdx = 0; saveDraftLocal(); renderFlowDesigner(pane, navigate);
     };
     return;
   }
@@ -274,14 +329,16 @@ export function renderFlowDesigner(pane, navigate) {
           <p class="mu">See what every single step looks like side by side. Click any page to edit its title, role, QR rule, or fields.</p>
         </div>
         <div class="row">
+          <button class="btn" id="gal-kits">Switch kit</button>
           <button class="btn" id="gal-add">+ Add a page</button>
-          <button class="btn p" id="gal-pub">Save &amp; publish</button>
+          <button class="btn p" id="gal-pub">Go live</button>
         </div>
       </div>
       ${tabsHtml}
+      ${renderQualityBar(f)}
       <div class="helper-bar">
-        <span><b>Tip:</b> Click any page card below to customize it, or click <b>Try as staff</b> to walk through the whole flow step by step.</span>
-        <button class="btn sm p" id="gal-walk">Try as staff →</button>
+        <span><b>Tip:</b> Click any page card below to customize it, or click <b>Test it →</b> to try with 1-click sample numbers.</span>
+        <button class="btn sm p" id="gal-walk">Test it →</button>
       </div>
       <div class="flow-gallery">
         ${f.nodes.map((n, i) => {
@@ -306,7 +363,8 @@ export function renderFlowDesigner(pane, navigate) {
       </div>
       <div id="fd-out"></div>`;
     bindTabs();
-    pane.querySelector('#gal-walk').onclick = () => { activeSubTab = 'walk'; walkIdx = 0; renderFlowDesigner(pane, navigate); };
+    pane.querySelector('#gal-kits').onclick = () => { clearDraftLocal(); state.draftFlow = null; renderFlowDesigner(pane, navigate); };
+    pane.querySelector('#gal-walk').onclick = () => { activeSubTab = 'walk'; walkIdx = 0; walkEntries = []; walkDraftVals = {}; renderFlowDesigner(pane, navigate); };
     pane.querySelector('#gal-add').onclick = () => {
       pushUndo();
       f.nodes.push({ id: 'n_' + Date.now().toString(36), type: 'CUSTOM_STEP', label: 'New page', roleRef: 'Store Keeper', qrPolicy: 'NONE', customFields: [], fieldDefs: [{ key: 'notes', label: 'Notes', type: 'text', required: false }] });
@@ -315,16 +373,7 @@ export function renderFlowDesigner(pane, navigate) {
       activeSubTab = 'flow';
       renderFlowDesigner(pane, navigate);
     };
-    pane.querySelector('#gal-pub').onclick = async () => {
-      try {
-        const live = state.data.flows[0];
-        const res = await api('/api/flows/publish', { method: 'POST', body: { docType: live?.docType || f.docType || 'PRODUCTION_ROUTING', name: live?.name || 'My Company Flow', graph: f } });
-        toast(`Live! Open "${res.flow.name}" in the left menu under My live flows.`);
-        await reloadBootstrap();
-        location.hash = `#/run-flow?id=${res.flow.id}`;
-        window.dispatchEvent(new HashChangeEvent('hashchange'));
-      } catch (e) { toast(e.message, true); }
-    };
+    pane.querySelector('#gal-pub').onclick = publishNow;
     pane.querySelectorAll('[data-open]').forEach((el) => {
       el.onclick = () => { state.selNodeIdx = Number(el.dataset.open); activeSubTab = 'flow'; renderFlowDesigner(pane, navigate); };
     });
@@ -344,6 +393,7 @@ export function renderFlowDesigner(pane, navigate) {
       <div class="hd">
         <div><h1>Try your flow as a staff member</h1><p class="mu">Type numbers to test live formulas, calculation lines, show/hide rules, warnings &amp; approvals.</p></div>
         <div class="row">
+          <button class="btn sm p" id="wk-fill">Fill sample numbers</button>
           <select id="wk-role" style="width:auto">
             ${['TENANT_OWNER', 'Store Keeper', 'Quality Inspector', 'Purchase Manager', 'Accountant', 'Sales Exec'].map((r) => `<option value="${esc(r)}" ${previewRole === r ? 'selected' : ''}>Try as: ${esc(r === 'TENANT_OWNER' ? 'Owner' : r)}</option>`).join('')}
           </select>
@@ -395,6 +445,11 @@ export function renderFlowDesigner(pane, navigate) {
         </div>
       </div>`;
     bindTabs();
+    pane.querySelector('#wk-fill').onclick = () => {
+      walkDraftVals = { ...walkDraftVals, ...buildSampleFieldValues(flds) };
+      toast('Filled sample numbers — watch calculations & rules react!');
+      renderFlowDesigner(pane, navigate);
+    };
     pane.querySelector('#wk-role').onchange = (e) => { previewRole = e.target.value; renderFlowDesigner(pane, navigate); };
     pane.querySelector('#wk-edit').onclick = () => { state.selNodeIdx = walkIdx; activeSubTab = 'flow'; renderFlowDesigner(pane, navigate); };
     pane.querySelectorAll('[data-wkf]').forEach((el) => {
@@ -445,6 +500,7 @@ export function renderFlowDesigner(pane, navigate) {
       </div>
     </div>
     ${tabsHtml}
+    ${renderQualityBar(f)}
 
     <div class="pn g">
       <div class="sm mu" style="font-weight:600">Add a step (click or drag onto the flow below):</div>
@@ -483,7 +539,11 @@ export function renderFlowDesigner(pane, navigate) {
         <hr style="border:0;border-top:1px solid var(--line)"/>
         <div class="between">
           <h3>Fields shown on this page</h3>
-          <button class="btn sm p" id="fld-add">+ Add field</button>
+          <button class="btn sm p" id="fld-add">+ Blank field</button>
+        </div>
+        <div class="quick-chips">
+          <span class="sm mu" style="font-weight:600">Quick add:</span>
+          ${quickFieldChipsForNode(sel.type).map((ch, ci) => `<button type="button" class="pill-btn" data-qchip="${ci}">+ ${esc(ch.label)}</button>`).join('')}
         </div>
         <div>
           ${selFields.length ? selFields.map((fld, fi) => {
@@ -493,11 +553,11 @@ export function renderFlowDesigner(pane, navigate) {
               <input data-flbl="${fi}" value="${esc(fld.label)}" placeholder="Field name" />
               <select data-ftype="${fi}">${FIELD_TYPES.map((ft) => `<option value="${ft.value}" ${fld.type === ft.value ? 'selected' : ''}>${esc(ft.label)}</option>`).join('')}</select>
               <label style="margin:0;white-space:nowrap;font-weight:500"><input type="checkbox" data-freq="${fi}" ${fld.required ? 'checked' : ''}/> Req</label>
-              <button class="btn sm ${rc ? 'p' : ''}" data-frules="${fi}" title="Set formulas, auto-fill, checks, show/hide, alerts &amp; reuse">⚙ Rules${rc ? ` (${rc})` : ''}</button>
+              <button class="btn sm ${rc ? 'p' : ''}" data-frules="${fi}" title="Set smart rules in 1 click">⚙ Smart${rc ? ` (${rc})` : ''}</button>
               <button class="btn sm" data-fup="${fi}" ${fi === 0 ? 'disabled' : ''}>↑</button>
               <button class="btn sm d" data-fdel="${fi}">×</button>
             </div>`;
-          }).join('') : '<p class="sm mu">No custom fields yet. Click <b>+ Add field</b> above to design this page.</p>'}
+          }).join('') : '<p class="sm mu">Tap any <b>Quick add</b> chip above or click <b>+ Blank field</b>.</p>'}
         </div>
       </div>
 
@@ -617,6 +677,19 @@ export function renderFlowDesigner(pane, navigate) {
       syncLegacyCustomFields(sel);
       renderFlowDesigner(pane, navigate);
     };
+    pane.querySelectorAll('[data-qchip]').forEach((el) => {
+      el.onclick = () => {
+        const chip = quickFieldChipsForNode(sel.type)[+el.dataset.qchip];
+        if (!chip) return;
+        pushUndo();
+        const copy = structuredClone(chip);
+        if (selFields.some((x) => x.key === copy.key)) copy.key = `${copy.key}_${selFields.length + 1}`;
+        selFields.push(copy);
+        syncLegacyCustomFields(sel);
+        toast(`Added "${copy.label}" with smart defaults!`);
+        renderFlowDesigner(pane, navigate);
+      };
+    });
     pane.querySelectorAll('[data-flbl]').forEach((el) => {
       el.onchange = () => { pushUndo(); selFields[+el.dataset.flbl].label = el.value; selFields[+el.dataset.flbl].key = el.value.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'field'; syncLegacyCustomFields(sel); renderFlowDesigner(pane, navigate); };
     });
@@ -672,16 +745,7 @@ export function renderFlowDesigner(pane, navigate) {
       pane.querySelector('#fd-out').innerHTML = `<div class="pn"><b>Test run path:</b> ${res.visitedNodeIds.map((id) => esc(f.nodes.find((n) => n.id === id)?.label || id)).join(' → ')}</div>`;
     } catch (e) { toast(e.message, true); }
   };
-  pane.querySelector('#fd-pub').onclick = async () => {
-    try {
-      const live = state.data.flows[0];
-      const res = await api('/api/flows/publish', { method: 'POST', body: { docType: live?.docType || f.docType || 'PRODUCTION_ROUTING', name: live?.name || 'My Company Flow', graph: f } });
-      toast(`Live! Open "${res.flow.name}" in the left menu under My live flows.`);
-      await reloadBootstrap();
-      location.hash = `#/run-flow?id=${res.flow.id}`;
-      window.dispatchEvent(new HashChangeEvent('hashchange'));
-    } catch (e) { toast(e.message, true); }
-  };
+  pane.querySelector('#fd-pub').onclick = publishNow;
   pane.querySelectorAll('[data-revert]').forEach((b) => {
     b.onclick = async () => {
       try {
